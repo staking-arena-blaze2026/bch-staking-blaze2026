@@ -5,7 +5,7 @@ import {resolve,extname} from 'node:path';
 import {chromium} from 'playwright-core';
 import {launchOptions} from './browser-options.mjs';
 import assert from 'node:assert/strict';
-const remote=process.argv[2],root=resolve('.pages-production'),prefix='/staking-arena-blaze-site/';
+const remote=process.argv[2],root=resolve('.pages-production'),prefix='/bch-staking-blaze2026/';
 const server=remote?undefined:createServer(async(req,res)=>{
  const path=new URL(req.url,'http://localhost').pathname,file=resolve(root,path.slice(prefix.length)||'index.html');
  if(!path.startsWith(prefix)||!file.startsWith(root+'/')){res.writeHead(404).end();return;}

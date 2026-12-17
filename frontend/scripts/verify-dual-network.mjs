@@ -5,7 +5,7 @@ import {createServer} from 'node:http';
 import {readFile,writeFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
 import assert from 'node:assert/strict';
-const target=process.argv[2]??'http://127.0.0.1:4184/staking-arena-blaze-site/';
+const target=process.argv[2]??'http://127.0.0.1:4184/bch-staking-blaze2026/';
 const base=new URL(target),root=resolve('.pages-production');let server;
 if(base.hostname==='127.0.0.1'){
  server=createServer(async(req,res)=>{try{const path=new URL(req.url,base).pathname;if(!path.startsWith(base.pathname))throw Error('Invalid path');const file=resolve(root,path.slice(base.pathname.length)||'index.html');if(!file.startsWith(root+'/'))throw Error('Outside build');const body=await readFile(file);res.writeHead(200,{'Content-Type':({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.json':'application/json'})[extname(file)]??'application/octet-stream'}).end(body);}catch{res.writeHead(404).end();}});

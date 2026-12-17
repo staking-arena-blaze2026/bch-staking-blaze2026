@@ -13,7 +13,7 @@ const expected=renderToStaticMarkup(createElement(Markdown,{children:source}));
 let server;
 let base=process.argv[2];
 if(!base){
- const root=resolve('.pages-production'),prefix='/staking-arena-blaze-site/';
+ const root=resolve('.pages-production'),prefix='/bch-staking-blaze2026/';
  server=createServer(async(req,res)=>{
   const pathname=new URL(req.url,'http://localhost').pathname;
   const file=resolve(root,pathname.slice(prefix.length)||'index.html');

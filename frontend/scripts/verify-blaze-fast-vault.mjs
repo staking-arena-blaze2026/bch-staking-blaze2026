@@ -7,9 +7,9 @@ import {fileURLToPath} from 'node:url';
 import {resolve,extname} from 'node:path';
 import assert from 'node:assert/strict';
 const target=process.argv[2]??'local',root=fileURLToPath(new URL('../.pages-production',import.meta.url));let server;
-if(target==='local'){server=createServer(async(req,res)=>{const path=new URL(req.url,'http://localhost').pathname.replace(/^\/staking-arena-blaze-site\//,''),file=resolve(root,path||'index.html');if(!file.startsWith(root+'/')){res.writeHead(403).end();return;}try{const body=await readFile(file);res.writeHead(200,{'Content-Type':({'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'})[extname(file)]??'application/octet-stream'}).end(body);}catch{res.writeHead(404).end();}});await new Promise(done=>server.listen(4184,'127.0.0.1',done));}
-const url=target==='local'?'http://127.0.0.1:4184/staking-arena-blaze-site/':target;
-assert.match(url,/^(http:\/\/127\.0\.0\.1:4184\/staking-arena-blaze-site\/|https:\/\/staking-arena-blaze2026\.github\.io\/staking-arena-blaze-site\/)$/);
+if(target==='local'){server=createServer(async(req,res)=>{const path=new URL(req.url,'http://localhost').pathname.replace(/^\/bch-staking-blaze2026\//,''),file=resolve(root,path||'index.html');if(!file.startsWith(root+'/')){res.writeHead(403).end();return;}try{const body=await readFile(file);res.writeHead(200,{'Content-Type':({'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'})[extname(file)]??'application/octet-stream'}).end(body);}catch{res.writeHead(404).end();}});await new Promise(done=>server.listen(4184,'127.0.0.1',done));}
+const url=target==='local'?'http://127.0.0.1:4184/bch-staking-blaze2026/':target;
+assert.match(url,/^(http:\/\/127\.0\.0\.1:4184\/bch-staking-blaze2026\/|https:\/\/stakearena\.bethechange\.global\/)$/);
 const browser=await chromium.launch(launchOptions),errors=[],methods=[];
 try{
  const context=await browser.newContext(),page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));page.on('worker',worker=>{void worker.evaluate(()=>{globalThis.__blazeReads=[];const send=WebSocket.prototype.send;WebSocket.prototype.send=function(data){let message;try{message=JSON.parse(String(data));}catch{}if(message?.method){globalThis.__blazeReads.push(message.method);if(message.method==='blockchain.transaction.broadcast')throw Error('Read-only check prohibits broadcasting');}return send.call(this,data);};}).catch(()=>{});});

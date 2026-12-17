@@ -4,7 +4,7 @@ import {launchOptions} from './browser-options.mjs';
 import {createServer} from 'node:http';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
-const local=process.argv.includes('--local'),target=local?'http://127.0.0.1:5184/staking-arena-blaze-site/':'https://stakearena.bethechange.global/';
+const local=process.argv.includes('--local'),target=local?'http://127.0.0.1:5184/bch-staking-blaze2026/':'https://stakearena.bethechange.global/';
 const evidence=resolve('../docs/blaze2026/release-limit');await mkdir(evidence,{recursive:true});
 let server;
 if(local){const root=resolve('.pages-production');server=createServer(async(req,res)=>{try{const path=new URL(req.url,target).pathname.slice(new URL(target).pathname.length),file=resolve(root,path||'index.html');if(!file.startsWith(root+'/'))throw Error('Invalid path');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'})[extname(file)]??'application/octet-stream');res.end(await readFile(file));}catch{res.writeHead(404).end();}});await new Promise(done=>server.listen(5184,'127.0.0.1',done));}

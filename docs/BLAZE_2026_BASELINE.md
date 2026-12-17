@@ -122,7 +122,7 @@ codex
 
 Have Codex read this document and `AGENTS.md`; make all future changes in this fork. Install dependencies using `npm ci --ignore-scripts` and `npm --prefix frontend ci --ignore-scripts`. Run `npm run blaze:dev` for browser-only chipnet development on http://127.0.0.1:5174, separate from the existing original service. This uses public Electrum and does not require a local wallet or BCHN. The legacy combined `npm run dev` requires a separate private backend configuration before use here; do not copy original wallet/node state or interrupt its services.
 
-The source fork deploys [Stake Arena](https://stakearena.bethechange.global/) using GitHub Actions Pages. The workflow builds from `blaze2026` on relevant pushes and refreshes both networks at five-minute intervals. GitHub may delay scheduled runs. The `public-index` branch carries the vault and queue data and scanner checkpoints. To republish manually, run `gh workflow run pages.yml --ref blaze2026`.
+The source fork deploys [Stake Arena](https://stakearena.bethechange.global/) using GitHub Actions Pages. The workflow builds from `blaze2026` on relevant pushes and refreshes both networks at five-minute intervals. GitHub may delay scheduled runs. The `public-index` branch carries the vault and queue data and scanner checkpoints. To republish manually, run `gh workflow run pages.yml --ref blaze2026 --repo staking-arena-blaze2026/bch-staking-blaze2026`.
 
 ## Completed fork verification (2026-11-14)
 
@@ -236,4 +236,4 @@ Inline vault and offer submission recovery: the transaction error can resume the
 
 Create Vault reward amounts: CashToken rewards default to one token per release. The form keeps separate CashToken and BCH amounts while switching reward asset types. This is post-baseline presentation work.
 
-What changed page: the banner links to a styled web transcription of the supplied [Stake Arena Development PDF](https://github.com/staking-arena-blaze2026/staking-arena-blaze-site/blob/main/Stake%20Arena%20Development.pdf). The article preserves the PDF's wording, order, emphasis and link destinations. This is post-baseline presentation work.
+What changed page: the banner links to a styled web transcription of the supplied [Stake Arena Development PDF](https://stakearena.bethechange.global/Stake%20Arena%20Development.pdf). The article preserves the PDF's wording, order, emphasis and link destinations. This is post-baseline presentation work.

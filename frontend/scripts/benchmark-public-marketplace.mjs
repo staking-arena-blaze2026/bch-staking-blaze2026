@@ -3,7 +3,7 @@ import {launchOptions} from './browser-options.mjs';
 import {writeFile,readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {resolve,extname} from 'node:path';
-const target=process.argv[2]??'https://staking-arena-blaze2026.github.io/staking-arena-blaze-site/';
+const target=process.argv[2]??'https://stakearena.bethechange.global/';
 const report={at:new Date().toISOString(),target,freshContext:true,walletConnected:false,storagePrepopulated:false,errors:[],reads:[],rpc:[],broadcasts:[],runs:[]};
 let server;const base=new URL(target);if(base.hostname==='127.0.0.1'){const root=resolve('.pages-production');server=createServer(async(req,res)=>{try{const url=new URL(req.url,base);const file=resolve(root,url.pathname.slice(base.pathname.length)||'index.html');if(!file.startsWith(root+'/'))throw Error('Outside build');const body=await readFile(file);res.writeHead(200,{'Content-Type':({'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.json':'application/json'})[extname(file)]??'application/octet-stream'}).end(body);}catch{res.writeHead(404).end();}});await new Promise(done=>server.listen(Number(base.port),'127.0.0.1',done));}
 const browser=await chromium.launch(launchOptions),context=await browser.newContext();
