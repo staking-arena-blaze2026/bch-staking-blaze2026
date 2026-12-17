@@ -9,11 +9,12 @@ import {ProviderVerificationError} from '../../src/verified-providers';
 import {readQueueCatalog} from '../../src/queue/catalog';
 import {QueueIndexer} from '../../src/queue/chain';
 import {QueueWallet,BrowserQueueStore} from '../../src/queue/wallet';
+import {json} from '../../src/arena-core';
 import {v3Config} from './v3Config';
 import {providerConflictStore} from './providerConflictStore';
 import {queueArchiveStore} from './queueArchiveStore';
 const workerEnv:Record<string,string|undefined>=import.meta.env;
-const options=v3Config({...workerEnv,VITE_V3_NETWORK:self.name.split(':')[0]}),readOnly=self.name.endsWith(':read');
+const options=v3Config({...workerEnv,VITE_V3_NETWORK:self.name.split(':')[0]}),readOnly=self.name.endsWith(':read'),recovery=self.name.endsWith(':recovery:read');
 if(readOnly)options.allowBroadcast=false;
 const provider=new BrowserElectrumProvider(options),store=new BrowserQueueStore(options.network),scope=self as unknown as DedicatedWorkerGlobalScope;
 const publicScan=emptyQueueIndex(options.network);
@@ -21,7 +22,7 @@ const mempool=new Map<string,QueueCandidate>();
 const mempoolProvider=self.name.endsWith(':mempool:read')?new BrowserElectrumProvider({...options,timeoutMs:2500}):undefined;
 const displayIndexers=new Map<string,QueueIndexer>();
 let failure=false;
-const messages:Record<string,string>={'preparation-planning':'Calculating the fastest vault-creation path','wallet-input-verification':'Checking wallet inputs and ancestry','prepare':'Calculating the fastest vault-creation path','wallet-address-discovery':'Finding available wallet funds','independent-provider-verification':'Verifying blockchain information on independent providers','legacy-reservation-reconciliation':'Checking relevant old wallet requests','fee-policy':'Checking current verified fee policy','authorize':'Checking wallet inputs before signing','retain':'Verifying signed transaction','submit':'Broadcasting transaction','advance':'Verifying preparation and preparing the next transaction'};
+const messages:Record<string,string>={'preparation-planning':'Calculating the fastest vault-creation path','wallet-input-verification':'Checking wallet inputs and ancestry','prepare':'Preparing your transaction','wallet-address-discovery':'Finding available wallet funds','independent-provider-verification':'Verifying blockchain information on independent providers','legacy-reservation-reconciliation':'Checking relevant old wallet requests','fee-policy':'Checking current verified fee policy','authorize':'Checking wallet inputs before signing','retain':'Verifying signed transaction','submit':'Broadcasting transaction','advance':'Verifying preparation and preparing the next transaction'};
 let stage='Verifying blockchain information';
 provider.onStage=value=>{stage=messages[value]??'Checking transaction recovery';scope.postMessage({type:'progress',message:stage});};
 provider.onTiming=timing=>scope.postMessage({type:'timing',timing});
@@ -38,12 +39,30 @@ scope.addEventListener('unhandledrejection', event=>{
 let pending:Promise<void>=Promise.resolve();
 scope.onmessage=event=>{pending=pending.catch(()=>{}).then(async()=>{const {id,intent,keys=[]}=event.data;const heartbeat=readOnly?undefined:setInterval(()=>scope.postMessage({type:'heartbeat',id,message:'Still checking blockchain information: '+stage}),5000);try{
  const operation=String(intent.operation),reading=['list','reportedQueue','catalog','owned','discover','discoverMempool','creationStatus'].includes(operation);
- if(readOnly&&!reading)throw Error('Read-only queue worker cannot sign, journal or broadcast');
+ const reconciling=recovery&&operation==='reconcileOutstanding';
+ if(readOnly&&!reading&&!reconciling)throw Error('Read-only queue worker cannot sign, journal or broadcast');
  if(!['list','discover','discoverMempool','reportedQueue','catalog'].includes(operation)){
   await loadConflicts();
   if(failure)throw Error('Provider conflict evidence is unavailable');
  }
  const run=async()=>{let result;
+ if(reconciling){
+  // Verify off the wallet lane. Only take its lock for the journal write, and
+  // skip the write if another operation changed this evidence in the meantime.
+  const saved=await store.list(),originals=new Map(saved.map(op=>[op.id,op]));
+  const changes=new Map<string,(typeof saved)[number]>();
+  const wallet=new QueueWallet(provider,{list:async()=>structuredClone(saved),save:async op=>{changes.set(op.id,op);}});
+  const checked=await wallet.reconcileOutstanding(intent.id,intent.owner,intent.inspect===true);
+  for(const [id,op] of changes)if(json(originals.get(id))===json(op))changes.delete(id);
+  if(!changes.size)return intent.inspect===true?checked:undefined;
+  return scope.navigator.locks.request('arena-'+options.network+'-queue',{ifAvailable:true},async lock=>{
+   if(!lock)return;
+   const current=await store.list();
+   if([...changes.keys()].some(id=>json(originals.get(id))!==json(current.find(op=>op.id===id))))return;
+   await store.saveAll([...changes.values()]);
+   return changes.get(intent.id);
+  });
+ }
  if(operation==='list')result=await store.list();
  else if(operation==='discover'){
   const summary=await scanQueueIndex(publicScan,provider,12000,new Set<string>(intent.published));
@@ -82,7 +101,6 @@ scope.onmessage=event=>{pending=pending.catch(()=>{}).then(async()=>{const {id,i
   else if(operation==='prepare')result=await wallet.prepare(intent.intent,keys,undefined,undefined,intent.discoveryId);
   else if(operation==='advance')result=await wallet.advance(intent.id,keys,intent.retry===true);
   else if(operation==='inspectSubmission')result=await wallet.inspectSubmission(intent.id);
-  else if(operation==='reconcileRecovery')result=await wallet.reconcileRecovery(intent.id);
   else if(operation==='confirm')result=await wallet.confirm(intent.id);
   else if(operation==='authorize')result=await wallet.authorize(intent.id);
   else if(operation==='retain')result=await wallet.retain(intent.id,intent.raw);
@@ -95,7 +113,7 @@ scope.onmessage=event=>{pending=pending.catch(()=>{}).then(async()=>{const {id,i
  }
  return result;};
  if(!reading&&!scope.navigator.locks)throw Error('Queue transactions require Web Locks');
- const result=reading?await run():await scope.navigator.locks.request('arena-'+options.network+'-queue',{ifAvailable:true},async lock=>{if(!lock)throw Error('Another tab is updating this queue wallet');return timed(provider,operation,run);});
+ const result=reading||reconciling?await run():await scope.navigator.locks.request('arena-'+options.network+'-queue',{ifAvailable:true},async lock=>{if(!lock)throw Error('Another tab is updating this queue wallet');return timed(provider,operation,run);});
  scope.postMessage({id,result});
  }catch(error){
   const data=error as {summary?:string;details?:Record<string,unknown>};

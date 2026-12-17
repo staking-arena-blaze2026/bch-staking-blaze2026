@@ -27,7 +27,8 @@ import {QueueCountCell} from './QueueCountCell';
 import {queueCount,rememberQueueCount,setQueueCountError} from './queueCounts';
 import {deriveWalletKey} from './walletDerivation';
 import {queueArchiveStore} from './queueArchiveStore';
-type FundingDetails={code?:string;reserved?:string;reservations?:{id:string;step:string}[];tokenBalance?:{category:string;required:bigint;available:bigint};operationId?:string;verification?:string};
+import {needsQueueRecovery} from '../../src/queue/reservation-policy';
+type FundingDetails={code?:string;operation?:Intent['kind'];reserved?:string;reservations?:{id:string;step:string;reappeared?:boolean}[];tokenBalance?:{category:string;required:bigint;available:bigint};operationId?:string;verification?:string};
 type Snapshot=Awaited<ReturnType<QueueIndexer['reportedDisplay']>>;
 type Owned=Awaited<ReturnType<QueueIndexer['archive']>>['rows'];
 const encode=(v:unknown)=>JSON.stringify(v,(_,x)=>typeof x==='bigint'?x.toString():x);
@@ -191,19 +192,20 @@ export default function QueueArena(){
   ))&&op.intent.kind===submissionKind&&['action','wallet-preparation'].includes(op.step)&&
   (op.intent.kind!=='insert'||id(op.intent.config)===selectedId)).map(op=>[op.id,op]));
  const interruptedStep=activeInterruption?.id?journal.get(activeInterruption.id):undefined;
- const target=interruptedStep&&(interruptedStep.stage!=='discarded'||interruptedStep.parent||
-  activeInterruption?.verification==='unavailable'||activeInterruption?.verification==='synchronizing')?interruptedStep:undefined;
+ const target=interruptedStep&&(needsQueueRecovery(interruptedStep)||interruptedStep.stage==='discarded'&&(interruptedStep.parent||
+  activeInterruption?.verification==='unavailable'||activeInterruption?.verification==='synchronizing'))?interruptedStep:undefined;
  const eligible=[...journal.values()].filter(op=>op.stage!=='discarded'&&
   (!activeInterruption?.intent||encode(op.intent)===encode(activeInterruption.intent)));
  const roots=new Map(eligible.map(op=>submissionSequence(op,journal)).map(steps=>[steps[0]!.id,steps]));
  const outstanding=[...roots.values()].filter(steps=>{
   const last=steps.at(-1)!;
+  if(!needsQueueRecovery(last))return false;
   if(last.intent.kind==='create'&&last.txid&&isPublic(last.txid)&&receipts.some(r=>r.txid===last.txid))return false;
   return last.step==='wallet-preparation'||['review','signed','conflict'].includes(last.stage)||!!last.error||
    last.intent.kind==='create'&&last.stage==='pending'&&!!last.txid&&
    (!isPublic(last.txid)||isProvisional(last.txid))&&!receipts.some(r=>r.txid===last.txid);
  });
- const recoverySequence=target?submissionSequence(target,journal):outstanding.length===1?outstanding[0]:undefined;
+ const recoverySequence=target?submissionSequence(target,journal):!activeInterruption&&outstanding.length===1?outstanding[0]:undefined;
  const recoveryTarget=recoverySequence?.at(-1);
  const publicRecovery=recoveryTarget?.intent.kind==='create'&&recoveryTarget.txid&&isPublic(recoveryTarget.txid)?
   submissionReceipt(recoveryTarget,true):undefined;
@@ -214,6 +216,16 @@ export default function QueueArena(){
   if(!registered)updateReceipts(old=>[...old,publicRecovery]);
   setActionError('');setActionTechnical('');setActionDetails(undefined);setInterrupted(undefined);setMessage('');
  },[publicRecovery?.txid,activeInterruption?.id]);
+ useEffect(()=>{
+  if(busy||!interruptedStep||needsQueueRecovery(interruptedStep)||
+   !['confirmed','conflict'].includes(interruptedStep.stage))return;
+  const receipt=submissionReceipt(interruptedStep,false);
+  if(receipt)updateReceipts(old=>old.some(other=>sameReceipt(other,receipt))?old:[...old,receipt]);
+  setInterrupted(undefined);
+  setActionError('');setActionTechnical('');setActionDetails(undefined);
+  setMessage(interruptedStep.stage==='conflict'?'A confirmed competing spend invalidated the saved transaction. Review your transaction again.':
+   interruptedStep.step==='wallet-preparation'?'Wallet preparation confirmed. You can retry vault creation.':'Transaction confirmed.');
+ },[busy,interruptedStep?.id,interruptedStep?.stage,interruptedStep?.preparationReleased,interruptedStep?.reservationResolution]);
  const availableVaults=new Set(configs.map(id));
  const pendingOffers=new Map<string,Map<string,Score>>();
  for(const {op,receipt} of submitted){
@@ -279,7 +291,7 @@ export default function QueueArena(){
   return [...rows.values()].map(row=>({config:c,row}));
  }):[];
  const visibleOwners=ownerOffers.filter(({row})=>offerFilter==='All'||row.status===offerFilter);
- const recoveryOps=myOffers?ops.filter(op=>owner&&op.owner?.publicKey===owner):ops;
+ const recoveryOps=ops.filter(op=>needsQueueRecovery(op)&&(!myOffers||owner&&op.owner?.publicKey===owner));
  const catalogPage=useMemo(()=>catalogVaults.slice(page*20,(page+1)*20),[catalogVaults,page]);
  useEffect(()=>{
   if(!highlight)setPage(old=>Math.min(old,Math.max(0,Math.ceil(catalogVaults.length/20)-1)));
@@ -289,7 +301,7 @@ export default function QueueArena(){
  const tokenMetadata=useTokenMetadata(activeNetwork,[
   ...displayConfigs.flatMap(c=>[c.parameters.stakingCategory,c.parameters.rewardCategory]),
   ...(creating&&rewardKind==='token'?[rewardCategory]:[]),
-  ...recoveryOps.filter(op=>op.stage!=='discarded').flatMap(({intent})=>intent.kind==='create'&&intent.parameters?[intent.parameters.rewardCategory]:
+  ...recoveryOps.flatMap(({intent})=>intent.kind==='create'&&intent.parameters?[intent.parameters.rewardCategory]:
    intent.kind==='insert'&&intent.config?[intent.config.parameters.stakingCategory,intent.config.parameters.rewardCategory]:[]),
 
  ]);
@@ -591,16 +603,39 @@ export default function QueueArena(){
  function showFailure(error:unknown){
   const full=errorMessage(error),data=error as {summary?:string;details?:FundingDetails};
   const balance=data.details?.tokenBalance;
-  const short=balance?`Insufficient token balance. This transaction needs ${assetAmount(asset(balance.category),balance.required,tokenMetadata(balance.category))}. The selected inputs contain ${assetAmount(asset(balance.category),balance.available,tokenMetadata(balance.category))}.`:data.summary??(data.details?.reserved&&BigInt(data.details.reserved)>0n?`An old request reserves ${data.details.reserved} satoshis. Resolve it to continue creating this new vault.`:full);
+  const operation=data.details?.operation;
+  const action=operation==='insert'?'this offer':operation==='claim'?'this reward claim':operation==='withdraw'?'this stake withdrawal':operation==='cancel'?'this offer cancellation':'this transaction';
+  const short=balance?`Insufficient token balance. This transaction needs ${assetAmount(asset(balance.category),balance.required,tokenMetadata(balance.category))}. The selected inputs contain ${assetAmount(asset(balance.category),balance.available,tokenMetadata(balance.category))}.`:data.summary??(data.details?.reserved&&BigInt(data.details.reserved)>0n?`Saved transactions reserve ${data.details.reserved} satoshis needed for ${action}.`:full);
   setActionError(short);setActionTechnical(short===full?'':full);setActionDetails(data.details);
  }
- const recoveryPoll=useRef(false);
+ const recoveryCandidates=useRef<Operation[]>([]);
+ recoveryCandidates.current=recoveryOps.filter(o=>o.raw&&o.owner?.publicKey===owner&&(!o.network||o.network===activeNetwork));
+ const hasRecoveryCandidates=recoveryCandidates.current.length>0;
  useEffect(()=>{
-  const pending=ops.filter(o=>o.step==='wallet-recovery'&&o.raw&&!['confirmed','conflict'].includes(o.stage));if(!pending.length)return;
-  let active=true;const run=async()=>{if(working.current||recoveryPoll.current)return;recoveryPoll.current=true;try{for(const op of pending){const updated:Operation=await queueCall({operation:'reconcileRecovery',id:op.id});if(active){setOps(old=>old.map(o=>o.id===updated.id?updated:o));if(!working.current&&(updated.recoveryResolved||updated.stage==='confirmed'||updated.stage==='conflict'))setMessage(old=>old.startsWith('Resolution ')||old.startsWith('Old request ')?updated.recoveryResolved?'Old request resolved. Continue creating your new vault.':updated.stage==='confirmed'?'Wallet self-send confirmed. Old covenant references still need inspection.':'Resolution could not complete. Inspect the old request before continuing.':old);}}if(active)await operations();}catch{/* Retained journal remains available for explicit status inspection. */}finally{recoveryPoll.current=false;}};
-  void run();const timer=setInterval(()=>void run(),10000);return()=>{active=false;clearInterval(timer);};
- },[ops.filter(o=>o.step==='wallet-recovery').map(o=>o.id+o.stage).join(',')]);
- useEffect(()=>{if(actionDetails?.reservations?.some(r=>ops.some(o=>o.recoveryResolved&&o.recovery?.operationId===r.id))){setActionError('');setActionTechnical('');setActionDetails(undefined);}},[actionDetails,ops]);
+  if(!owner||!hasRecoveryCandidates)return;
+  const controller=new AbortController();
+  let timer:ReturnType<typeof setTimeout>;
+  const run=async()=>{
+   for(const op of recoveryCandidates.current){
+    if(controller.signal.aborted)break;
+    try{
+     const updated=await queueCall({operation:'reconcileOutstanding',id:op.id,owner},[],controller.signal);
+     if(!controller.signal.aborted&&updated?.id===op.id){
+      if(updated.recoveryResolved)setMessage(old=>old.startsWith('Resolution ')?'Old request resolved. Retry your transaction.':old);
+      await operations(controller.signal);
+     }
+    }catch{/* The next pass can retry without changing the saved evidence. */}
+   }
+   if(!controller.signal.aborted)timer=setTimeout(()=>void run(),30000);
+  };
+  void run();return()=>{controller.abort();clearTimeout(timer);};
+ },[owner,hasRecoveryCandidates,pairing?.live,pairing?.generation]);
+ useEffect(()=>{
+  const reservations=actionDetails?.reservations;
+  if(reservations?.length&&reservations.every(r=>ops.some(o=>(!r.reappeared&&o.id===r.id&&!needsQueueRecovery(o))||(o.recoveryResolved&&o.recovery?.operationId===r.id)))){
+   setActionError('');setActionTechnical('');setActionDetails(undefined);
+  }
+ },[actionDetails,ops]);
  async function act(request:Record<string,unknown>,steps?:Operation[]){
   if(working.current)return;
   messageRoute.current=route;setMessage('');working.current=true;setBusy(true);
@@ -688,7 +723,7 @@ export default function QueueArena(){
   }
   setMessage(result.submissionRecovery==='waiting-verification'&&!receipt?'Waiting for network verification…':
    receipt?.kind==='vault'?(publiclyListed?'':'Waiting for public listing…'):
-   result.intent.kind==='recover'?(result.recoveryResolved?'Old request resolved. Continue creating your new vault.':result.raw?'Resolution submitted. Waiting for confirmation before releasing old reservations.':'Review the resolution before approving it.'):
+   result.intent.kind==='recover'?(result.recoveryResolved?'Old request resolved. Retry your transaction.':result.raw?'Resolution submitted. Waiting for confirmation before releasing old reservations.':'Review the resolution before approving it.'):
    result.error?'':(!['action','wallet-preparation'].includes(result.step)?'Inspected · '+result.stage:result.raw?'Submitted':'Prepared')+' · '+(result.txid??result.plan.label));
   requestRefresh(version=>version+1);
   await operations().catch(()=>{/* The result remains available until the journal can be read. */});
@@ -727,12 +762,13 @@ export default function QueueArena(){
  const releaseLabel=rewardMinimumLabel?`Reward per release (min. ${rewardMinimumLabel})`:'Reward per release';
  const releaseRange=wholeTokenRange(releaseAsset,minimumReward(releaseCategory),MAX_RELEASE,releaseMetadata);
  const fieldError=(field:string,error?:string)=>error?<small id={'queue-error-'+field} role="alert" aria-label={field+' error'}>{error}</small>:null;
- async function cancelUnsigned(id:string){if(working.current)return;messageRoute.current=route;working.current=true;setBusy(true);try{await queueCall({operation:'discard',id});await operations();setActionError('');setActionTechnical('');setActionDetails(undefined);setMessage('Unsigned request cancelled. You can create your vault again.');}catch(error){showFailure(error);}finally{working.current=false;setBusy(false);}}
- const unsignedRequests=(actionDetails?.reservations??[]).filter(r=>ops.some(o=>o.id===r.id&&['action','wallet-preparation','wallet-recovery'].includes(o.step)&&o.owner.publicKey===owner&&!o.raw&&!o.signedEvidence&&['unsigned','rejected'].includes(o.signing)&&o.stage==='review'));
+ async function cancelUnsigned(id:string){if(working.current)return;messageRoute.current=route;working.current=true;setBusy(true);try{await queueCall({operation:'discard',id});await operations();setMessage('Unsigned request cancelled. Retry your transaction.');}catch(error){showFailure(error);}finally{working.current=false;setBusy(false);}}
+ const unsignedRequests=(actionDetails?.reservations??[]).filter(r=>ops.some(o=>o.id===r.id&&['action','wallet-preparation','wallet-recovery'].includes(o.step)&&o.owner.publicKey===owner&&!o.raw&&!o.txid&&!o.signedEvidence&&['unsigned','rejected'].includes(o.signing)&&o.stage==='review'));
  const oldRequests=(actionDetails?.reservations??[]).filter(o=>['seed-funding','queue-funding'].includes(o.step));
+ const otherReservations=(actionDetails?.reservations??[]).filter(r=>![...oldRequests,...unsignedRequests].some(o=>o.id===r.id));
  const recoveries=ops.filter(o=>o.intent.kind==='recover'&&o.owner.publicKey===owner&&o.stage!=='discarded');
  const recoveryPanel=recoveries.length>0&&<section className="panel"><h2>Old request resolution</h2>{recoveries.map(o=><article key={o.id}>
-  {o.recoveryResolved?<><p>The old request is resolved. Its wallet funds are available for your new vault.</p>{creating&&<button type="button" disabled={busy||!canRequest||!creationPreview} onClick={()=>{setActionError('');setActionDetails(undefined);setActionTechnical('');create();}}>Continue Create Vault</button>}</>:o.stage==='confirmed'?<><p>The wallet self-send confirmed. Old covenant references still need inspection before they can be released; other available wallet funds can be used for a new vault.</p>{o.error&&<p>{o.error}</p>}</>:o.stage==='conflict'?<p>Another transaction spent the old inputs first. Inspect the old request before continuing.</p>:<><p>{o.raw?'Waiting for confirmation. Old reservations remain protected until the resolution confirms.':['uncertain','requested'].includes(o.signing)?'Wallet approval status is unknown. Inspect this resolution before trying again.':'Resolution is awaiting your review or wallet approval.'}</p><button type="button" disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id})}>Check resolution status</button>{o.raw&&o.stage==='signed'&&<button type="button" disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id,retry:true})}>Retry signed resolution</button>}</>}
+  {o.recoveryResolved?<><p>The old request is resolved. Its wallet funds are available again.</p>{creating&&<button type="button" disabled={busy||!canRequest||!creationPreview} onClick={()=>{setActionError('');setActionDetails(undefined);setActionTechnical('');create();}}>Continue Create Vault</button>}</>:o.stage==='confirmed'?<><p>The wallet self-send confirmed. Old covenant references still need inspection before they can be released; other available wallet funds can be used now.</p>{o.error&&<p>{o.error}</p>}</>:o.stage==='conflict'?<p>Another transaction spent the old inputs first. Inspect the old request before continuing.</p>:<><p>{o.raw?'Waiting for confirmation. Old reservations remain protected until the resolution confirms.':['uncertain','requested'].includes(o.signing)?'Wallet approval status is unknown. Inspect this resolution before trying again.':'Resolution is awaiting your review or wallet approval.'}</p><button type="button" disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id})}>Check resolution status</button>{o.raw&&o.stage==='signed'&&<button type="button" disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id,retry:true})}>Retry signed resolution</button>}</>}
   {o.txid&&<small>Resolution transaction: {o.txid}</small>}
  </article>)}</section>;
  const blockedStep=recoverySequence?.find(needsInspection);
@@ -744,8 +780,8 @@ export default function QueueArena(){
  const draftIntent=creating&&creationPreview?{kind:'create',parameters:creationPreview}:
   selectedConfig&&terms?{kind:'insert',config:selectedConfig,terms}:undefined;
  const retryPreflight=!!activeInterruption?.preflight&&!!draftIntent&&encode(activeInterruption.intent)===encode(draftIntent)&&!outstanding.length;
- function inspectTransaction(){
-  const saved=blockedStep??recoveryTarget;
+ function inspectTransaction(operationId?:string){
+  const saved=operationId?ops.find(o=>o.id===operationId):blockedStep??recoveryTarget;
   if(recoveryDetails.current&&(saved||outstanding.length>1)){
    recoveryDetails.current.open=true;
    const article=saved?document.getElementById('queue-operation-'+saved.id):undefined;
@@ -754,14 +790,35 @@ export default function QueueArena(){
    article?.scrollIntoView?.({block:'nearest'});
   }else if(errorDetails.current)errorDetails.current.open=true;
  }
+ async function checkReservation(operationId:string){
+  if(working.current)return;
+  const saved=ops.find(o=>o.id===operationId);
+  if(!saved?.raw||saved.owner?.publicKey!==owner){inspectTransaction(operationId);return;}
+  setBusy(true);working.current=true;
+  try{
+   const checked:Operation|undefined=await queueCall({operation:'reconcileOutstanding',id:operationId,owner,inspect:true});
+   await operations();
+   if(!checked)throw Error('The saved transaction changed while it was being checked. Check it again before retrying.');
+   if(needsQueueRecovery(checked)){
+    setActionTechnical(checked.error??'The saved transaction is still pending. Check its status after confirmation.');
+    inspectTransaction(operationId);
+   }else{
+    const remaining=actionDetails?.reservations?.filter(r=>r.id!==operationId);
+    if(remaining?.length)setActionDetails({...actionDetails,reservations:remaining});
+    else{setActionError('');setActionTechnical('');setActionDetails(undefined);setMessage('Saved transaction verified. Retry your transaction.');}
+   }
+  }catch(error){setActionTechnical(errorMessage(error));requestAnimationFrame(()=>{if(errorDetails.current)errorDetails.current.open=true;});}
+  finally{setBusy(false);working.current=false;}
+ }
  const resumeAction=!publicRecovery&&(recoverySequence||retryPreflight||inspectOnly&&activeInterruption)?
-  inspectOnly?<button type="button" onClick={inspectTransaction}>Inspect Transaction</button>:
+  inspectOnly?<button type="button" onClick={()=>inspectTransaction()}>Inspect Transaction</button>:
   <button type="button" className="v3-primary" disabled={busy||!recoverySequence&&!canRequest} onClick={()=>{
    if(recoverySequence)void act({operation:'resume',id:recoverySequence[0]!.id,retry:true,recoverSubmission:true},recoverySequence);
    else if(activeInterruption?.intent)void prepare(activeInterruption.intent);
   }}>{submissionKind==='create'?'Resume Vault Creation':'Resume Offer Submission'}</button>:null;
  const showActionError=!!actionError&&messageRoute.current===route;
- const continuingSubmission=!!recoveryTarget&&!publicRecovery&&(!inspectOnly||showActionError);
+ const matchingRecovery=!!recoveryTarget&&!!draftIntent&&encode(recoveryTarget.intent)===encode(draftIntent);
+ const continuingSubmission=(!!target||matchingRecovery)&&!publicRecovery&&(!inspectOnly||showActionError);
  const actionFeedback=<>
   {!canRequest&&<p role="alert">Connect a compatible Cashonize wallet to continue.</p>}
   {busy&&<p>Transaction action in progress.</p>}
@@ -771,6 +828,7 @@ export default function QueueArena(){
    <div className="transaction-error-actions">{resumeAction}<button type="button" onClick={()=>{setActionError('');setActionTechnical('');setActionDetails(undefined);}}>Dismiss Transaction Error</button></div>
    {oldRequests.map(o=><button key={o.id} type="button" disabled={busy||!canRequest} onClick={()=>void prepare({kind:'recover',operationId:o.id})}>Resolve old request</button>)}
    {unsignedRequests.map(o=><button key={o.id} type="button" disabled={busy} onClick={()=>void cancelUnsigned(o.id)}>Cancel unsigned request</button>)}
+   {otherReservations.map(o=><button key={o.id} type="button" disabled={busy} onClick={()=>void checkReservation(o.id)}>Check reserved transaction</button>)}
    {(actionTechnical||inspectOnly)&&<details ref={errorDetails}><summary>Technical details</summary><p>{actionTechnical||actionError}</p></details>}
   </div>:resumeAction&&<div className="transaction-error-actions">{inspectOnly&&inspectionReason&&<p role="status">{inspectionReason}</p>}{resumeAction}</div>}
  </>;
@@ -854,6 +912,6 @@ export default function QueueArena(){
   </tr>;
  })}</tbody></table>{ready&&!catalogVaults.length&&<p>No linked-list vaults have been discovered yet.</p>}<div><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous</button><button disabled={(page+1)*20>=catalogVaults.length&&!pages.length} onClick={()=>{if((page+1)*20>=catalogVaults.length&&pages[0])void discover(pages[0]).then(loaded=>{if(loaded)setPage(p=>p+1);});else setPage(p=>p+1);}}>Next</button></div></section>}
  {!creating&&!myOffers&&!selectedId&&message&&messageRoute.current===route&&<p role="status">{message}</p>}
- {!!recoveryOps.length&&<details ref={recoveryDetails} className="advanced"><summary>Transaction recovery ({recoveryOps.filter(o=>!['confirmed','discarded'].includes(o.stage)).length})</summary>{recoveryOps.filter(o=>o.stage!=='discarded').map(o=><article key={o.id} id={'queue-operation-'+o.id} tabIndex={-1}><p>{o.intent.kind==='recover'?'Old request resolution':o.intent.kind==='create'&&['seed-funding','queue-funding'].includes(o.step)?'Old vault request':o.intent.kind} · {o.step} · {o.supersededBy&&o.reservationResolution==='conflict'?'resolved':o.stage}{o.signing==='uncertain'||o.signing==='requested'?' · Signing status unknown':''} · {o.txid}</p>{o.intent.kind==='create'&&o.intent.parameters&&<p>Reward reserve: {displayAsset(o.intent.parameters.rewardCategory,o.intent.parameters.cap*BigInt(o.intent.parameters.releases))}</p>}{o.intent.kind==='insert'&&o.intent.terms&&<p>Stake: {displayAsset(o.intent.config.parameters.stakingCategory,o.intent.terms.stake)} · Requested reward: {displayAsset(o.intent.config.parameters.rewardCategory,o.intent.terms.reward)}</p>}{o.error&&<details><summary>Inspection details</summary><p>{o.error}</p></details>}{o.raw&&['seed-funding','queue-funding'].includes(o.step)&&!o.supersededBy&&<button type="button" disabled={busy||!canRequest} onClick={()=>void prepare({kind:'recover',operationId:o.id})}>Resolve old request</button>}<button disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id})}>Inspect / resume</button>{o.raw&&o.stage==='signed'&&!needsInspection(o)&&['action','wallet-preparation','wallet-recovery'].includes(o.step)&&<button disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id,retry:true})}>Retry identical transaction</button>}{!o.raw&&['unsigned','rejected'].includes(o.signing)&&<button disabled={busy} onClick={()=>void queueCall({operation:'discard',id:o.id}).then(operations).catch(e=>setMessage(String(e)))}>Discard unsigned request</button>}</article>)}</details>}
+ {!!recoveryOps.length&&<details ref={recoveryDetails} className="advanced"><summary>Transaction recovery ({recoveryOps.length})</summary>{recoveryOps.map(o=><article key={o.id} id={'queue-operation-'+o.id} tabIndex={-1}><p>{o.intent.kind==='recover'?'Old request resolution':o.intent.kind==='create'&&['seed-funding','queue-funding'].includes(o.step)?'Old vault request':o.intent.kind} · {o.step} · {o.supersededBy&&o.reservationResolution==='conflict'?'resolved':o.stage}{o.signing==='uncertain'||o.signing==='requested'?' · Signing status unknown':''} · {o.txid}</p>{o.intent.kind==='create'&&o.intent.parameters&&<p>Reward reserve: {displayAsset(o.intent.parameters.rewardCategory,o.intent.parameters.cap*BigInt(o.intent.parameters.releases))}</p>}{o.intent.kind==='insert'&&o.intent.terms&&<p>Stake: {displayAsset(o.intent.config.parameters.stakingCategory,o.intent.terms.stake)} · Requested reward: {displayAsset(o.intent.config.parameters.rewardCategory,o.intent.terms.reward)}</p>}{o.error&&<details><summary>Inspection details</summary><p>{o.error}</p></details>}{o.raw&&['seed-funding','queue-funding'].includes(o.step)&&!o.supersededBy&&<button type="button" disabled={busy||!canRequest} onClick={()=>void prepare({kind:'recover',operationId:o.id})}>Resolve old request</button>}<button disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id})}>Inspect / resume</button>{o.raw&&o.stage==='signed'&&!needsInspection(o)&&['action','wallet-preparation','wallet-recovery'].includes(o.step)&&<button disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id,retry:true})}>Retry identical transaction</button>}{!o.raw&&!o.txid&&!o.signedEvidence&&o.stage==='review'&&['unsigned','rejected'].includes(o.signing)&&<button disabled={busy} onClick={()=>void queueCall({operation:'discard',id:o.id}).then(operations).catch(e=>setMessage(String(e)))}>Discard unsigned request</button>}</article>)}</details>}
  </div>;
 }

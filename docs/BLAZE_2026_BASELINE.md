@@ -83,6 +83,8 @@ Illustrated arena landscape and navigation stripe: generated responsive scenery 
 
 Compact vault details and queue presentation: the claim action is part of Vault details, Make an Offer sits beside Queue on desktop, My Offers uses compact horizontal buttons, and the displayed Baked label is renamed Matured. See [layout and focused browser evidence](blaze2026/vault-detail-layout/README.md). This is post-baseline presentation work; contract transitions, ranking, wallet authorization and actual allocation maturity checks are unchanged.
 
+Queue transaction recovery: a background worker rechecks stored wallet transactions against independent Electrum providers. Confirmed wallet preparation and verified competing spends release obsolete reservations while the journal retains signed evidence and unresolved covenant references. The recovery list and funding error actions use the updated status. This is post-baseline application work.
+
 ## How judges can compare versions
 
 1. Inspect the original source and website `pre-blaze-2026` tags and exact commit links; annotated tag timestamps are intentionally later than the referenced commits.

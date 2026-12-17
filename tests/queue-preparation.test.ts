@@ -12,6 +12,7 @@ import {rpc} from '../src/rpc.js';
 import {utxo} from '../src/arena-core.js';
 import {walletAddress,type WalletKey} from '../src/transactions-core.js';
 import {QueueWallet,type Operation} from '../src/queue/wallet.js';
+import {needsQueueRecovery} from '../src/queue/reservation-policy.js';
 import {ZERO,ownerScript} from '../src/queue/protocol.js';
 import {QueueIndexer} from '../src/queue/chain.js';
 test('automatic preparation: both public configurations, minimal approvals, recovery, exact fees and isolated P2P',{timeout:600000},async()=>isolatedRegtest(async()=>{
@@ -74,7 +75,14 @@ test('automatic preparation: both public configurations, minimal approvals, reco
    }
    if(scenario==='reported-layout'&&approvals===1){
     const broadcasts:number=p.broadcasts;
-    await assert.rejects(()=>wallet.prepare({kind:'create',parameters},keys),(e:any)=>{assert.equal(e.details.available,'1500');assert.ok(BigInt(e.details.reserved)>800000n);assert.match(e.message,/confirmation alone does not release/);return true;});assert.equal(p.broadcasts,broadcasts,'another creation cannot consume reserved self-send outputs');
+    await assert.rejects(()=>wallet.prepare({kind:'create',parameters},keys),(e:any)=>{assert.equal(e.details.available,'1500');assert.ok(BigInt(e.details.reserved)>800000n);assert.match(e.message,/Check the self-send status/);return true;});
+    const reconciled=await wallet.reconcileOutstanding(op.id,key.publicKey);
+    assert.equal(reconciled?.preparationReleased,true);
+    assert.equal(reconciled?.raw,op.raw);
+    assert.equal(needsQueueRecovery(reconciled!),false);
+    const newQuote=await wallet.prepare({kind:'create',parameters},keys,undefined,undefined,undefined,'preview');
+    assert.ok(newQuote.reservations?.some(u=>u.txid===op.txid&&u.satoshis>800000n));
+    assert.equal(p.broadcasts,broadcasts,'reconciliation never broadcasts');
    }
    const child=await wallet.advance(op.id,keys),same=await wallet.advance(op.id,keys);assert.equal(child.id,same.id,'no duplicate continuation');op=same;
   }

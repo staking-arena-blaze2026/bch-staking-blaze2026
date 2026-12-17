@@ -90,14 +90,14 @@ it('shows a concise old-request blocker and a resolution action while preserving
  fireEvent.click(screen.getByRole('button',{name:'Create Vault'}));await screen.findByRole('button',{name:'Resolve old request'});
  expect(screen.getByText(detail)).not.toBeVisible();expect(screen.getByText('Technical details')).toBeVisible();expect(screen.getByRole('alert')).toHaveTextContent('An old request reserves 866201');
  let submitted=false,confirmed=false;const rec={id:'recovery',intent:{kind:'recover',operationId:'old'},recovery:{operationId:'old'},owner:{publicKey:owner},step:'wallet-recovery',stage:'pending',raw:'new',txid:'ff'.repeat(32)};
- vi.mocked(queueCall).mockImplementation(async i=>{if(i.operation==='list')return submitted?[{...rec,stage:confirmed?'confirmed':'pending',recoveryResolved:confirmed}]:[];if(i.operation==='reconcileRecovery'){confirmed=true;return {...rec,stage:'confirmed',recoveryResolved:true};}return [];});
+ vi.mocked(queueCall).mockImplementation(async i=>{if(i.operation==='list')return submitted?[{...rec,stage:confirmed?'confirmed':'pending',recoveryResolved:confirmed}]:[];if(i.operation==='reconcileOutstanding'){confirmed=true;return {...rec,stage:'confirmed',recoveryResolved:true};}return [];});
  vi.mocked(wallet.queue!).mockImplementationOnce(async()=>{submitted=true;return rec;});
  fireEvent.click(screen.getByRole('button',{name:'Resolve old request'}));await waitFor(()=>expect(wallet.queue).toHaveBeenLastCalledWith({operation:'prepare',intent:{kind:'recover',operationId:'old'}},expect.any(Function)));
  expect(screen.getByLabelText('Reward per release (min. 0.00001200 BCH)')).toHaveValue('0.00001200');expect(screen.getByLabelText('Number of releases')).toHaveValue(8);expect(screen.getByText('0.00009600 BCH')).toBeVisible();await screen.findByRole('button',{name:'Continue Create Vault'});expect(screen.getByRole('status')).toHaveTextContent('Old request resolved');
 });
 it('offers Continue Create Vault only after confirmed resolution',async()=>{
  window.location.hash='#/create';const recovery={id:'r',intent:{kind:'recover',operationId:'old'},step:'wallet-recovery',stage:'pending',raw:'new',txid:'ff'.repeat(32),owner:{publicKey:owner},recovery:{operationId:'old'},recoveryResolved:false};let confirmed=false;
- vi.mocked(queueCall).mockImplementation(async i=>{if(i.operation==='list')return [{...recovery,stage:confirmed?'confirmed':'pending',recoveryResolved:confirmed}];if(i.operation==='reconcileRecovery'){confirmed=true;return {...recovery,stage:'confirmed',recoveryResolved:true};}return [];});
+ vi.mocked(queueCall).mockImplementation(async i=>{if(i.operation==='list')return [{...recovery,stage:confirmed?'confirmed':'pending',recoveryResolved:confirmed}];if(i.operation==='reconcileOutstanding'){confirmed=true;return {...recovery,stage:'confirmed',recoveryResolved:true};}return [];});
  render(<WalletTransactionsContext.Provider value={wallet}><QueueArena/></WalletTransactionsContext.Provider>);await screen.findByRole('button',{name:'Continue Create Vault'});expect(confirmed).toBe(true);expect(wallet.queue).not.toHaveBeenCalled();
 });
 it('distinguishes a confirmed self-send from covenant references that still need inspection',async()=>{
@@ -107,7 +107,7 @@ it('distinguishes a confirmed self-send from covenant references that still need
 });
 it('provides an explicit retry for an interrupted signed resolution without retrying the old transaction',async()=>{
  window.location.hash='#/create';const rec={id:'new-resolution',intent:{kind:'recover',operationId:'old'},step:'wallet-recovery',stage:'signed',raw:'new-signed-self-send',owner:{publicKey:owner},recovery:{operationId:'old'}};
- vi.mocked(queueCall).mockImplementation(async i=>i.operation==='list'?[rec]:i.operation==='reconcileRecovery'?rec:[]);
+ vi.mocked(queueCall).mockImplementation(async i=>i.operation==='list'?[rec]:i.operation==='reconcileOutstanding'?rec:[]);
  render(<WalletTransactionsContext.Provider value={wallet}><QueueArena/></WalletTransactionsContext.Provider>);fireEvent.click(await screen.findByRole('button',{name:'Retry signed resolution'}));await waitFor(()=>expect(wallet.queue).toHaveBeenCalledWith({operation:'resume',id:'new-resolution',retry:true},expect.any(Function)));
 });
 
@@ -128,6 +128,81 @@ it('allows cancelling a stranded unsigned reservation without signing or deletin
  await open();vi.mocked(wallet.queue!).mockRejectedValueOnce(Object.assign(Error('Reserved by unsigned request'),{details:{reservations:[{id:'unsigned',step:'action'}]}}));
  fireEvent.click(screen.getByRole('button',{name:'Make an Offer'}));fireEvent.click(await screen.findByRole('button',{name:'Cancel unsigned request'}));
  await waitFor(()=>expect(queueCall).toHaveBeenCalledWith({operation:'discard',id:'unsigned'}));expect(wallet.queue).toHaveBeenCalledTimes(1);
+});
+
+it('reconciles a stored transaction while vault loading and a different offer remain available',async()=>{
+ const pending={id:'november',intent:{kind:'insert',config,terms:offer},owner:{publicKey:owner},
+  step:'action',stage:'pending',signing:'signed',raw:'saved',txid:'7a'.repeat(32)};
+ let journal=[pending],finish:()=>void=()=>{};
+ const verification=new Promise<void>(resolve=>{finish=resolve;});
+ vi.mocked(queueCall).mockImplementation(async request=>{
+  if(request.operation==='list')return journal;
+  if(request.operation==='reconcileOutstanding'){
+   await verification;
+   journal=[{...pending,stage:'confirmed'}];
+   return journal[0];
+  }
+  return request.operation==='reportedQueue'?snapshot:[];
+ });
+ await open();
+ await screen.findByText('Transaction recovery (1)');
+ expect(queueCall).toHaveBeenCalledWith({operation:'reconcileOutstanding',id:pending.id,owner},[],expect.any(AbortSignal));
+ fireEvent.change(screen.getByLabelText('Lock duration (time units)'),{target:{value:'4'}});
+ expect(screen.getByRole('button',{name:'Make an Offer'})).toBeEnabled();
+ expect(wallet.restore).not.toHaveBeenCalled();
+ await act(async()=>finish());
+ await waitFor(()=>expect(screen.queryByText(/Transaction recovery/)).toBeNull());
+ expect(screen.getByRole('button',{name:'Make an Offer'})).toBeEnabled();
+});
+
+it('rechecks the same saved journal when Cashonize reconnects',async()=>{
+ live=false;
+ const pending={id:'saved-preparation',intent:{kind:'create'},owner:{publicKey:owner},
+  step:'wallet-preparation',stage:'pending',raw:'saved',txid:'7c'.repeat(32)};
+ let journal:unknown[]=[pending];
+ vi.mocked(queueCall).mockImplementation(async request=>{
+  if(request.operation==='list')return journal;
+  if(request.operation==='reconcileOutstanding'&&live){
+   const confirmed={...pending,stage:'confirmed',preparationReleased:true};
+   journal=[confirmed];
+   return confirmed;
+  }
+  return request.operation==='reportedQueue'?snapshot:[];
+ });
+ const view=render(<WalletTransactionsContext.Provider value={wallet}><QueueArena/></WalletTransactionsContext.Provider>);
+ await screen.findByText('Transaction recovery (1)');
+ await waitFor(()=>expect(queueCall).toHaveBeenCalledWith({operation:'reconcileOutstanding',id:pending.id,owner},[],expect.any(AbortSignal)));
+ live=true;
+ view.rerender(<WalletTransactionsContext.Provider value={wallet}><QueueArena/></WalletTransactionsContext.Provider>);
+ await waitFor(()=>expect(screen.queryByText(/Transaction recovery/)).toBeNull());
+ expect(wallet.restore).not.toHaveBeenCalled();
+});
+
+it('offers a status check alongside an offer funding error without requesting a signature',async()=>{
+ const pending={id:'blocking-preparation',intent:{kind:'create'},owner:{publicKey:owner},
+  step:'wallet-preparation',stage:'pending',raw:'saved',txid:'7b'.repeat(32)};
+ let journal:unknown[]=[pending];
+ vi.mocked(queueCall).mockImplementation(async request=>{
+  if(request.operation==='list')return journal;
+  if(request.operation==='reconcileOutstanding'){
+   if(!request.inspect)return;
+   const confirmed={...pending,stage:'confirmed',preparationReleased:true};
+   journal=[confirmed];
+   return confirmed;
+  }
+  return request.operation==='reportedQueue'?snapshot:[];
+ });
+ await open();
+ vi.mocked(wallet.queue!).mockRejectedValueOnce(Object.assign(Error('Insufficient funds for offer'),{
+  details:{code:'action-funding',operation:'insert',reserved:'768511',reservations:[{id:pending.id,step:pending.step}]},
+ }));
+ fireEvent.click(screen.getByRole('button',{name:'Make an Offer'}));
+ const alert=await screen.findByRole('alert');
+ expect(alert).toHaveTextContent('768511 satoshis needed for this offer');
+ fireEvent.click(within(alert).getByRole('button',{name:'Check reserved transaction'}));
+ await waitFor(()=>expect(screen.queryByRole('alert')).toBeNull());
+ expect(wallet.queue).toHaveBeenCalledTimes(1);
+ expect(screen.getByRole('button',{name:'Make an Offer'})).toBeEnabled();
 });
 
 function renderPairedCreation(connected=false) {

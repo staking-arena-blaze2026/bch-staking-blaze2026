@@ -24,6 +24,20 @@ it('keeps journal and discovery readers independent of financial work',async()=>
  vi.stubGlobal('Worker',WorkerMock);const requests=[queueCall({operation:'prepare'}),queueCall({operation:'list'}),queueCall({operation:'reportedQueue',channel:'market-0'})];expect(WorkerMock.instances).toHaveLength(3);for(const w of WorkerMock.instances)w.ready();await Promise.resolve();for(const w of WorkerMock.instances)w.respond('done');await expect(Promise.all(requests)).resolves.toEqual(['done','done','done']);
 });
 
+it('allows wallet preparation and vault loading to finish during background recovery',async()=>{
+ vi.stubGlobal('Worker',WorkerMock);
+ const recovery=queueCall({operation:'reconcileOutstanding',id:'saved',owner:'owner'});
+ const preparation=queueCall({operation:'prepare'}),vault=queueCall({operation:'reportedQueue'});
+ const [recoveryWorker,walletWorker,vaultWorker]=WorkerMock.instances;
+ expect(recoveryWorker?.options?.name).toBe('chipnet:recovery:read');
+ for(const worker of WorkerMock.instances)worker.ready();
+ await Promise.resolve();
+ walletWorker!.respond('review');vaultWorker!.respond('vault');
+ await expect(Promise.all([preparation,vault])).resolves.toEqual(['review','vault']);
+ recoveryWorker!.respond('confirmed');
+ await expect(recovery).resolves.toBe('confirmed');
+});
+
 it('discards session review evidence while leaving the signature journal worker available',async()=>{
  vi.stubGlobal('Worker',WorkerMock);
  const prepared=queueCall({operation:'prepare'}),worker=WorkerMock.instances[0]!;

@@ -1,3 +1,4 @@
+import {legacyAnchors,needsQueueRecovery} from './reservation-policy.js';
 import {boundedMap} from '../bounded-map.js';
 import {timed} from '../operation-timing.js';
 import {BchFundingError,TokenFundingError,errorMessage} from './funding.js';
@@ -26,23 +27,21 @@ export interface Operation {
  recovery?:{operationId:string;transactionId:string;seal:string};recoveryResolved?:boolean;supersededBy?:string;
  reservationEvidence?:{kind:'verified-unspent-inputs';tip:string;inputCount:number;bch:string};
  network?:'mainnet'|'chipnet'|'regtest';reservationResolution?:'confirmed'|'conflict'|'unresolved';
+ preparationReleased?:boolean;
  step:'action'|'wallet-preparation'|'wallet-recovery';quote?:CreationQuote;completed?:number;spentFees?:string;parent?:string;next?:string;approved?:boolean;reservations?:SpendableUtxo[];plan:BrowserPlan;sources:SpendableUtxo[];rate:bigint;signedEvidence?:string;raw?:string;txid?:string;verifiedAt?:number;error?:string;
  config?:Config;offerId?:string;walletDebit?:string;
  submissionRecovery?:'waiting-verification'|'rebroadcast'|'inspect';submissionObserved?:boolean;
  signing:'unsigned'|'requested'|'rejected'|'uncertain'|'signed';
 }
 export interface Store {list():Promise<Operation[]>;save(op:Operation):Promise<void>}
-export interface FundingEvidence {reported:string;available:string;reserved:string;restricted:string;eligibleGenesis:number;addresses:number;reservations:{id:string;step:string;txid?:string;satoshis:string;reason:string}[]}
-const legacyAnchors=(op:Operation)=>{
- if(op.supersededBy&&op.stage==='conflict'&&op.reservationResolution==='conflict')return [];
- const refs=[...(op.queueCoin?[op.queueCoin]:[]),...(op.seed?[op.seed]:[])];
- // A proven ordinary wallet self-send has no covenant continuation to protect.
- // Unknown scripts/status and any non-wallet seed retain every linked anchor.
- if(op.raw&&op.reservationResolution==='confirmed'&&refs.every(u=>!u.token?.nft&&!!u.lockingBytecode&&/^76a914[a-f0-9]{40}88ac$/.test(u.lockingBytecode)))return [];
- return refs;
-};
-const reservationInputs=(op:Operation)=>[...(op.reservations??op.sources),...legacyAnchors(op)];
+export interface FundingEvidence {reported:string;available:string;reserved:string;restricted:string;eligibleGenesis:number;addresses:number;reservations:{id:string;step:string;txid?:string;satoshis:string;reason:string;reappeared?:boolean}[]}
+const reservationInputs=(op:Operation)=>[...op.sources,...(op.reservations??[]),...legacyAnchors(op)];
 const outpoint=(u:SpendableUtxo)=>u.txid+':'+u.vout;
+function matchesSignedSources(tx:Transaction,sources:SpendableUtxo[]){
+ const points=new Set(sources.map(outpoint));
+ return points.size>0&&points.size===sources.length&&tx.inputs.length===points.size&&
+  tx.inputs.every(i=>points.delete(binToHex(i.outpointTransactionHash)+':'+i.outpointIndex));
+}
 const readFeeRate=async(p:ElectrumCore)=>policyRate(await p.request('blockchain.relayfee'));
 /** Plans, public derivation paths and signed bytes are durable; private keys
  * never enter this service. All actions share the same approval/broadcast path. */
@@ -100,19 +99,25 @@ export class QueueWallet {
   coins.sort((a,b)=>outpoint(a.utxo).localeCompare(outpoint(b.utxo)));
   const list=await this.store.list();
   const fundingTxids=new Set(coins.map(coin=>coin.utxo.txid));
+  const pendingFunding=new Set(coins.filter(coin=>((coin.utxo as SpendableUtxo&{height?:number}).height??1)<=0).map(coin=>coin.utxo.txid));
   for(const op of list)if(op.txid&&fundingTxids.has(op.txid)&&(!op.network||op.network===this.network()))this.reservePreparationOutputs(op);
   // A provider report cannot release a durable reservation. If a source of an
   // already confirmed or conflicted spend reappears, hold its funds until
   // explicit reconciliation can independently establish the old spend's status.
-  const reappeared=(op:Operation)=>!!op.raw&&op.sources.some(u=>live.has(outpoint(u)));
-  const active=list.filter(o=>(!o.network||o.network===this.network())&&o.id!==id&&o.id!==ignoreReservation&&!id.startsWith(o.id+':next')&&o.stage!=='discarded'&&
-   (reappeared(o)||(o.stage!=='conflict'||o.reservationResolution==='unresolved')&&(o.stage!=='confirmed'||o.reservationResolution==='unresolved'||o.step==='wallet-preparation'&&!o.next||!['action','wallet-preparation'].includes(o.step)&&(o.reservationResolution!=='confirmed'||legacyAnchors(o).length>0))));
-  const anchored=list.filter(o=>o.id!==ignoreReservation&&(!o.network||o.network===this.network())&&legacyAnchors(o).length>0);
-  const records=[...new Map([...active,...anchored].map(o=>[o.id,o])).values()];
-  const reserved=new Set([...active.flatMap(o=>reservationInputs(o).map(outpoint)),...anchored.flatMap(o=>legacyAnchors(o).map(outpoint))]);
+  const reappeared=(op:Operation)=>!!op.raw&&(op.sources.some(u=>live.has(outpoint(u)))||
+   op.preparationReleased&&!!op.txid&&pendingFunding.has(op.txid));
+  const records=list.flatMap(op=>{
+   if(op.network&&op.network!==this.network()||op.id===id||op.id===ignoreReservation||id.startsWith(op.id+':next')||op.stage==='discarded')return [];
+   const restored=reappeared(op);
+   const settled=op.stage==='confirmed'&&op.step==='wallet-recovery'||op.stage==='conflict'&&op.reservationResolution==='conflict';
+   const inputs=restored||!settled&&needsQueueRecovery(op)?reservationInputs(op):legacyAnchors(op);
+   const points=new Set(inputs.map(outpoint).filter(point=>live.has(point)));
+   return points.size?[{op,points,reappeared:restored&&!needsQueueRecovery(op)}]:[];
+  });
+  const reserved=new Set(records.flatMap(r=>[...r.points]));
   const available=coins.filter(c=>!reserved.has(outpoint(c.utxo))).sort((a,b)=>a.utxo.satoshis>b.utxo.satoshis?-1:1),sum=(cs:WalletCoin[])=>cs.reduce((n,c)=>n+c.utxo.satoshis,0n).toString();
   if(draft?.reservations?.length && available.length!==coins.length)throw Object.assign(Error('Reviewed funding is now reserved by another request. Recalculate the vault quote.'),{details:{code:'creation-quote-stale'}});
-  return {coins:available,scripts,rate,evidence:{reported:sum(coins),available:sum(available),reserved:sum(coins.filter(c=>reserved.has(outpoint(c.utxo)))),restricted:'0',eligibleGenesis:0,addresses:keys.length,reservations:records.map(o=>({id:o.id,step:o.step,txid:o.txid,reason:o.step==='wallet-preparation'?'Self-send outputs and funding are reserved for the approved creation continuation. Inspect / resume this sequence; confirmation alone does not release its continuation inputs.':legacyAnchors(o).length?(o.error?o.error+' ':'')+'Legacy seed/queue continuation references require manual inspection before release; historical fields and signed bytes are retained.':o.error??(!o.raw&&['unsigned','rejected'].includes(o.signing)?'Unsigned reviewed request. Discard it in Transaction recovery if no longer needed.':'Signed or uncertain wallet request. Inspect its independent transaction status and check Cashonize before retrying.'),satoshis:sum(coins.filter(c=>reservationInputs(o).some(u=>outpoint(u)===outpoint(c.utxo))))})).filter(o=>o.satoshis!=='0')} satisfies FundingEvidence};
+  return {coins:available,scripts,rate,evidence:{reported:sum(coins),available:sum(available),reserved:sum(coins.filter(c=>reserved.has(outpoint(c.utxo)))),restricted:'0',eligibleGenesis:0,addresses:keys.length,reservations:records.map(({op:o,points,reappeared})=>({id:o.id,step:o.step,txid:o.txid,reappeared,reason:o.step==='wallet-preparation'?'Self-send outputs and funding are reserved for the approved creation continuation. Check the self-send status to release obsolete reservations.':legacyAnchors(o).length?(o.error?o.error+' ':'')+'Legacy seed/queue continuation references require manual inspection before release; historical fields and signed bytes are retained.':o.error??(!o.raw&&['unsigned','rejected'].includes(o.signing)?'Unsigned reviewed request. Discard it in Transaction recovery if no longer needed.':'Signed or uncertain wallet request. Inspect its independent transaction status and check Cashonize before retrying.'),satoshis:sum(coins.filter(c=>points.has(outpoint(c.utxo))))}))} satisfies FundingEvidence};
  }
  /** Reserve real self-send outputs as soon as their immutable signed txid is
   * known. Original inputs alone cannot protect continuation after broadcast. */
@@ -145,8 +150,8 @@ export class QueueWallet {
   if(op.owner.publicKey!==owner.publicKey)throw Error('Connect the original wallet to resolve this old request');
   if(op.intent.kind!=='create'||!['seed-funding','queue-funding'].includes(op.step))throw Error('This request needs manual recovery; automatic resolution supports old wallet funding requests only');
   if(!op.raw||!op.txid||hashTransaction(hexToBin(op.raw))!==op.txid)throw Error('Old signed bytes are unavailable or inconsistent. Inspect the old request before recovery');
-  const tx=decodeTransaction(hexToBin(op.raw)),points=new Set(op.sources.map(outpoint));
-  if(typeof tx==='string'||!op.sources.length||points.size!==op.sources.length||tx.inputs.length!==points.size||tx.inputs.some(i=>!points.has(binToHex(i.outpointTransactionHash)+':'+i.outpointIndex)))throw Error('Old signed inputs do not match its journal. Manual inspection is required');
+  const tx=decodeTransaction(hexToBin(op.raw));
+  if(typeof tx==='string'||!matchesSignedSources(tx,op.sources))throw Error('Old signed inputs do not match its journal. Manual inspection is required');
   const refs=[...new Map([...op.sources,...(op.reservations??[]),...(op.queueCoin?[op.queueCoin]:[]),...(op.seed?[op.seed]:[])].map(u=>[outpoint(u),u])).values()];
   if(refs.some(u=>u.token||!u.lockingBytecode||!/^76a914[a-f0-9]{40}88ac$/.test(u.lockingBytecode)))throw Error('This old request references covenant, token or unknown funds. Use manual inspection; automatic resolution will not spend or abandon them');
   for(const h of op.history??[]){const t=decodeTransaction(hexToBin(h.raw));if(typeof t==='string'||hashTransaction(hexToBin(h.raw))!==h.txid||t.outputs.some(o=>o.token||!/^76a914[a-f0-9]{40}88ac$/.test(binToHex(o.lockingBytecode))&&o.lockingBytecode[0]!==0x6a))throw Error('Old transaction history may contain covenant funds. Manual inspection is required');}
@@ -172,7 +177,7 @@ export class QueueWallet {
   const id=previous?.id??existing?.id??crypto.randomUUID();
   if(!target.op.supersededBy||target.op.reservationResolution!=='conflict')await this.reconcileReservation(target.op);
   const inventory=await this.inventory(keys,id,targetId),current=await this.recoveryTarget(targetId,owner);
-  if(current.op.supersededBy&&current.op.reservationResolution==='conflict')throw Error('This old request is already resolved. Continue creating your new vault');
+  if(current.op.supersededBy&&current.op.reservationResolution==='conflict')throw Error('This old request is already resolved. Retry the transaction you were preparing.');
   if(current.op.stage==='confirmed'||current.op.stage==='pending')throw Error('The old transaction is already on the network. Inspect its outputs before recovery');
   const byPoint=new Map(inventory.coins.map(c=>[outpoint(c.utxo),c]));
   for(const ref of current.refs){const coin=byPoint.get(outpoint(ref));if(!coin||json(coin.utxo.token??null)!==json(ref.token??null)||coin.utxo.satoshis!==ref.satoshis||coin.utxo.lockingBytecode!==ref.lockingBytecode)throw Error('Old funding is spent, reserved by another request, or not verified in this wallet. Inspect recovery before continuing');}
@@ -204,6 +209,12 @@ export class QueueWallet {
   await this.store.save(target.op);op.recoveryResolved=true;op.reservationResolution='confirmed';op.error=undefined;
  }
  async reconcileRecovery(id:string){const op=await this.get(id);if(op.step!=='wallet-recovery'||!op.raw)throw Error('No signed resolution to inspect');return this.reconcileReservation(op);}
+ async reconcileOutstanding(id:string,owner:string,inspect=false){
+  const op=(await this.store.list()).find(o=>o.id===id);
+  if(!op?.raw||op.owner?.publicKey!==owner||op.network&&op.network!==this.network()||
+   op.stage==='discarded'||!inspect&&!needsQueueRecovery(op))return;
+  return this.reconcileReservation(op,!inspect,true);
+ }
  async prepare(intent:Intent,keys:WalletKey[],previous?:Operation,continuation?:{id:string;parent:string;completed:number;spentFees:string},discoveryId?:string,creationReview?:'preview'|Operation):Promise<Operation>{
   if(creationReview&&(intent.kind!=='create'||previous||continuation))throw Error('An offline quote can only prepare a new vault');
   if(previous?.network&&previous.network!==this.network())throw Error('Queue journal network mismatch');
@@ -213,7 +224,7 @@ export class QueueWallet {
   const owner=keys.find(k=>k.path==='receive'&&k.index===0);if(!owner||previous&&previous.owner.publicKey!==owner.publicKey)throw Error('Resume with the original wallet');
   const id=previous?.id??continuation?.id??crypto.randomUUID(),inventory=await this.inventory(keys,id,undefined,discoveryId,typeof creationReview==='object'?creationReview:undefined),coins=inventory.coins;
   if(intent.kind==='create'&&!coins.length){
-   const e=inventory.evidence;throw Object.assign(Error(`Insufficient wallet funding. ${e.available} satoshis available; ${e.reserved} satoshis reserved. ${e.reservations.length?'Inspect Transaction recovery. Signed bytes and all reservations are retained.':'No funds found in the checked addresses.'}`),{details:{code:'creation-funding',...e},summary:e.reservations.length?`An old request reserves ${e.reserved} satoshis. Resolve that request to continue creating this new vault.`:'No usable funds found in the checked wallet addresses.'});
+   const e=inventory.evidence;throw Object.assign(Error(`Insufficient wallet funding. ${e.available} satoshis available; ${e.reserved} satoshis reserved. ${e.reservations.length?'Inspect Transaction recovery. Signed bytes and all reservations are retained.':'No funds found in the checked addresses.'}`),{details:{code:'creation-funding',...e},summary:e.reservations.length?`Saved transactions reserve ${e.reserved} satoshis needed to create this vault.`:'No usable funds found in the checked wallet addresses.'});
   }
   const rate=inventory.rate,authorization=this.authorization(owner);
   let step:Operation['step']='action',built:ReturnType<typeof q.priced>,authorize=true,selected:WalletCoin[]=[],config=previous?.config,offerId=previous?.offerId;let label:string=intent.kind;let quote:CreationQuote|undefined;let referenceVault:SpendableUtxo|undefined;let quotedTip:{height:number;hash:string}|undefined;let reservations:SpendableUtxo[]|undefined;
@@ -232,7 +243,7 @@ export class QueueWallet {
     e.restricted=coins.filter(c=>c.utxo.token&&c.utxo.token.category!==p.rewardCategory).reduce((n,c)=>n+c.utxo.satoshis,0n).toString();
     const required=error instanceof BchFundingError?error.required.toString():undefined;
     const detail={cause:errorMessage(error),tokenBalance:error instanceof TokenFundingError?error.balance:undefined,code:'creation-funding',inputLimit:16,...e,required,fee:error instanceof BchFundingError?(error.fee+error.preparationFees).toString():undefined,automaticPreparation:'No complete sequence could be funded with the reported, unreserved inputs.'};
-    const failure=Object.assign(new Error(`Vault creation funding: ${!(error instanceof BchFundingError)?errorMessage(error)+'. ':''}${required?`the tested ${error instanceof BchFundingError?error.phase:'sequence'} requires ${required} satoshis (including ${detail.fee} satoshis in measured fees, carriers and non-dust change${error instanceof BchFundingError&&error.phase==='wallet preparation'?'; the later creation fee has not yet been quoted':''}). `:`The reserve and creation carriers alone require at least ${(p.rewardCategory===q.ZERO?p.cap*BigInt(p.releases):q.CARRIER)+2n*q.CARRIER+1000n} satoshis; a complete fee quote is unavailable. `}${e.available} satoshis are reported in unreserved wallet inputs across ${e.addresses} supplied addresses; ${e.reserved} satoshis are excluded by unresolved transaction reservations. ${e.eligibleGenesis} eligible genesis UTXOs. ${detail.automaticPreparation} ${e.restricted} satoshis are attached to other fungible token categories and require token-preserving preparation. ${e.reservations.length?'Inspect Transaction recovery: '+e.reservations.map(r=>r.id+' ('+r.step+', '+r.satoshis+' sats): '+r.reason).join('; ')+'. Signed bytes are retained; no automatic rebroadcast or covenant abandonment is performed. ':''}Check that Cashonize exposes the funded wallet addresses, inspect unresolved reservations, or add BCH to this wallet and retry. Plans use at most 16 funding inputs per transaction; consolidate heavily fragmented funds in the wallet if needed. No new transaction was signed during this preflight.`),{details:detail,summary:e.reservations.length?`An old request reserves ${e.reserved} satoshis. Resolve that request to continue creating this new vault.`:`Wallet preparation needs more usable BCH. ${e.available} satoshis are available.`});throw failure;
+    const failure=Object.assign(new Error(`Vault creation funding: ${!(error instanceof BchFundingError)?errorMessage(error)+'. ':''}${required?`the tested ${error instanceof BchFundingError?error.phase:'sequence'} requires ${required} satoshis (including ${detail.fee} satoshis in measured fees, carriers and non-dust change${error instanceof BchFundingError&&error.phase==='wallet preparation'?'; the later creation fee has not yet been quoted':''}). `:`The reserve and creation carriers alone require at least ${(p.rewardCategory===q.ZERO?p.cap*BigInt(p.releases):q.CARRIER)+2n*q.CARRIER+1000n} satoshis; a complete fee quote is unavailable. `}${e.available} satoshis are reported in unreserved wallet inputs across ${e.addresses} supplied addresses; ${e.reserved} satoshis are excluded by unresolved transaction reservations. ${e.eligibleGenesis} eligible genesis UTXOs. ${detail.automaticPreparation} ${e.restricted} satoshis are attached to other fungible token categories and require token-preserving preparation. ${e.reservations.length?'Inspect Transaction recovery: '+e.reservations.map(r=>r.id+' ('+r.step+', '+r.satoshis+' sats): '+r.reason).join('; ')+'. Signed bytes are retained; no automatic rebroadcast or covenant abandonment is performed. ':''}Check that Cashonize exposes the funded wallet addresses, inspect unresolved reservations, or add BCH to this wallet and retry. Plans use at most 16 funding inputs per transaction; consolidate heavily fragmented funds in the wallet if needed. No new transaction was signed during this preflight.`),{details:detail,summary:e.reservations.length?`Saved transactions reserve ${e.reserved} satoshis needed to create this vault.`:`Wallet preparation needs more usable BCH. ${e.available} satoshis are available.`});throw failure;
    }
    quote=sequence.quote;
    const selectedOutpoints=new Set([...sequence.selected,...sequence.preparations.flatMap(s=>s.selected)].map(c=>outpoint(c.utxo)));
@@ -278,7 +289,7 @@ export class QueueWallet {
     if(!/Insufficient|funding/i.test(errorMessage(error)))throw error;
     const e=inventory.evidence,asset=intent.kind==='insert'?intent.config.parameters.stakingCategory:q.ZERO;
     const eligible=coins.filter(c=>!c.utxo.token||asset!==q.ZERO&&c.utxo.token.category===asset),available=eligible.reduce((n,c)=>n+c.utxo.satoshis,0n).toString();
-    throw Object.assign(new Error(`${errorMessage(error)}. ${available} satoshis are reported in unreserved inputs eligible for this action across ${e.addresses} supplied addresses; ${e.reserved} satoshis are excluded by unresolved reservations. ${e.reservations.length?'Inspect Transaction recovery before retrying. ':''}Add BCH or the required asset to the connected wallet, check its exposed addresses, then retry. No new transaction was signed during this preflight.`),{details:{code:'action-funding',...e,tokenBalance:error instanceof TokenFundingError?error.balance:undefined,eligibleAvailable:available,required:error instanceof BchFundingError?error.required.toString():undefined}});
+    throw Object.assign(new Error(`${errorMessage(error)}. ${available} satoshis are reported in unreserved inputs eligible for this action across ${e.addresses} supplied addresses; ${e.reserved} satoshis are excluded by unresolved reservations. ${e.reservations.length?'Inspect Transaction recovery before retrying. ':''}Add BCH or the required asset to the connected wallet, check its exposed addresses, then retry. No new transaction was signed during this preflight.`),{details:{code:'action-funding',operation:intent.kind,...e,tokenBalance:error instanceof TokenFundingError?error.balance:undefined,eligibleAvailable:available,required:error instanceof BchFundingError?error.required.toString():undefined}});
    }
   }
   const tx=built.builder.generateWcTransactionObject().transaction as Transaction;
@@ -423,32 +434,45 @@ export class QueueWallet {
   }catch(e){op.error='Signed bytes retained: '+String(e);await this.store.save(op);throw e;}
  }
  /** Status reconciliation only: never signs, broadcasts or touches covenant funds. */
- private async reconcileReservation(op:Operation){
+ private async reconcileReservation(op:Operation,background=false,releasePreparation=false){
+  const original={...op};
   op.reservationEvidence=undefined;
   if(op.step==='wallet-recovery')op.recoveryResolved=false;
   if(!op.raw||!op.txid||hashTransaction(hexToBin(op.raw))!==op.txid){op.reservationResolution='unresolved';op.error='Transaction identity is unresolved; inspect retained signed evidence. Reservations retained.';await this.store.save(op);return op;}
-  const signed=decodeTransaction(hexToBin(op.raw)),sourcePoints=new Set(op.sources.map(outpoint));
-  if(typeof signed==='string'||sourcePoints.size!==op.sources.length||signed.inputs.length!==sourcePoints.size||signed.inputs.some(i=>!sourcePoints.has(binToHex(i.outpointTransactionHash)+':'+i.outpointIndex))){
+  const signed=decodeTransaction(hexToBin(op.raw));
+  if(typeof signed==='string'||!matchesSignedSources(signed,op.sources)){
    op.reservationResolution='unresolved';op.error='Retained signed transaction inputs disagree with the journal sources. A funding parent must not be mistaken for its signed child. Reservations and bytes retained; inspect the original journal before recovery.';await this.store.save(op);return op;
   }
+  let absent=false;
   try{
-   const tx=await confirmedWalletTransaction(this.provider,op.txid);
+   const tx=await confirmedWalletTransaction(this.provider,op.txid,background&&signed.outputs.length?{
+    script:binToHex(signed.outputs[0]!.lockingBytecode),observed:()=>{},
+   }:undefined);
+   if(!tx){absent=true;throw Error('Transaction missing from verified output history');}
    if(tx.hex.toLowerCase()!==op.raw.toLowerCase())throw Error('Signed transaction evidence mismatch');
    op.stage=tx.confirmations>0?'confirmed':'pending';op.reservationResolution=tx.confirmations>0?'confirmed':'unresolved';
+   op.submissionObserved=true;op.submissionRecovery=undefined;
    if(op.step==='wallet-recovery'&&tx.confirmations>0){try{await this.finishRecovery(op);}catch(error){op.recoveryResolved=false;op.error=errorMessage(error);}await this.store.save(op);return op;}
-   const decoded=decodeTransaction(hexToBin(op.raw));
-   const protectedLegacy=!['action','wallet-preparation'].includes(op.step)&&typeof decoded!=='string'&&decoded.outputs.some(o=>!!o.token?.nft||!/^76a914[a-f0-9]{40}88ac$/.test(binToHex(o.lockingBytecode))&&o.lockingBytecode[0]!==0x6a);
+   const protectedLegacy=!['action','wallet-preparation','wallet-recovery'].includes(op.step)&&signed.outputs.some(o=>!!o.token?.nft||!/^76a914[a-f0-9]{40}88ac$/.test(binToHex(o.lockingBytecode))&&o.lockingBytecode[0]!==0x6a);
    if(protectedLegacy){op.reservationResolution='unresolved';op.error='Legacy transaction contains covenant, NFT, or other non-wallet outputs. Continuation inputs remain reserved; inspect the retained transaction and legacy continuation before taking further action.';await this.store.save(op);return op;}
-   op.error=!['action','wallet-preparation','wallet-recovery'].includes(op.step)?(tx.confirmations>0?'Legacy transaction independently confirmed. Historical signed bytes retained; covenant outputs require separate inspection.':'Legacy transaction is pending. Unspent reserved inputs remain protected.'):undefined;
+   // A confirmed self-send only moves wallet funds. Any reviewed or signed
+   // continuation has its own reservation, even if its parent link was lost.
+   if(releasePreparation&&op.step==='wallet-preparation'&&tx.confirmations>0){
+    const script=walletScript(op.owner.publicKey);
+    if(signed.outputs.every(o=>!o.token?.nft&&binToHex(o.lockingBytecode)===script))op.preparationReleased=true;
+   }
+   op.error=undefined;
   }catch{
+   if(background&&!absent)return original;
    const conflict=await this.knownConflict(op).catch(()=>undefined);
-   if(conflict){op.stage='conflict';op.reservationResolution='conflict';op.error='Confirmed competing spend '+conflict+' makes the retained transaction unspendable. Signed evidence retained.';}
+   if(conflict){op.stage='conflict';op.reservationResolution='conflict';op.submissionRecovery='inspect';op.error='Confirmed competing spend '+conflict+' makes the retained transaction unspendable. Signed evidence retained.';}
    else {
+    if(background)return original;
     op.stage='signed';op.reservationResolution='unresolved';
     const inputs=op.sources.length?await verifyCoinsAcrossPeers(this.provider,op.sources,true).catch(()=>undefined):undefined;
     if(inputs){
      const bch=op.sources.reduce((n,u)=>n+u.satoshis,0n).toString();op.reservationEvidence={kind:'verified-unspent-inputs',tip:inputs.hash,inputCount:op.sources.length,bch};
-     op.error=`Signed transaction ${op.txid} is not independently confirmed. At least two selected-network providers verify its ${op.sources.length} actual signed input(s), totaling ${bch} satoshis, as unspent. Retained signatures could still spend these inputs; a missing transaction response does not cancel them. Reservations remain protected. Inspect the retained legacy request before choosing a recovery; new vault creation needs separate unreserved funding while this request is unresolved. No signing, rebroadcast or abandonment was attempted.`;
+     op.error=`At least two providers verify that the actual signed inputs for ${op.txid} are still unspent (${bch} satoshis). Check Cashonize and the saved transaction before retrying. The signed transaction could still spend these inputs, so they remain reserved.`;
     }else op.error='Independent transaction and input status remain inconclusive. Reservations and signed bytes are retained. Inspect the transaction ID and actual signed inputs with selected-network explorers or restore provider connectivity, then Inspect / resume. No rebroadcast or abandonment was attempted.';
    }
   }
@@ -486,7 +510,7 @@ export class QueueWallet {
   };
   if(op.stage==='conflict')return save('inspect',op.error??'The saved transaction conflicts with a competing spend.');
   const raw=op.raw!,tx=decodeTransaction(hexToBin(raw));
-  if(typeof tx==='string'||!tx.outputs.length||hashTransaction(hexToBin(raw))!==op.txid)
+  if(typeof tx==='string'||!tx.outputs.length||hashTransaction(hexToBin(raw))!==op.txid||!matchesSignedSources(tx,op.sources))
    return save('inspect','The signed transaction differs from its journal. Inspect the saved bytes before continuing.');
   try{
    const verified=await confirmedWalletTransaction(this.provider,op.txid!,{
@@ -496,6 +520,7 @@ export class QueueWallet {
    if(verified){
     if(verified.hex.toLowerCase()!==raw.toLowerCase())return save('inspect','The verified transaction differs from the saved signed bytes.');
     op.stage=verified.confirmations>0?'confirmed':'pending';
+    op.reservationResolution=verified.confirmations>0?'confirmed':'unresolved';
     return save(undefined);
    }
    // Both peers checked the output history. Check whether another transaction
@@ -503,6 +528,7 @@ export class QueueWallet {
    const conflict=await this.knownConflict(op);
    if(conflict){
     op.stage='conflict';
+    op.reservationResolution='conflict';
     return save('inspect','Confirmed competing spend '+conflict+'. The saved transaction and its inputs need inspection.');
    }
    if(op.stage==='signed'&&!op.submissionObserved)return save('rebroadcast','The signed transaction is ready to retry after verifying its inputs.');
@@ -541,12 +567,13 @@ export class QueueWallet {
    await this.store.save(op);return op;
   }
  }
- async discard(id:string){const op=await this.get(id);if(op.raw||op.signedEvidence||!['unsigned','rejected'].includes(op.signing))throw Error('Signed or uncertain operations remain recoverable');op.stage='discarded';await this.store.save(op);this.reviewed.delete(id);return op;}
+ async discard(id:string){const op=await this.get(id);if(op.stage!=='review'||op.raw||op.txid||op.signedEvidence||!['unsigned','rejected'].includes(op.signing))throw Error('Signed or uncertain operations remain recoverable');op.stage='discarded';await this.store.save(op);this.reviewed.delete(id);return op;}
 }
 export class BrowserQueueStore implements Store {
  private db?:Promise<IDBDatabase>;
  constructor(readonly network:string){if(!['mainnet','chipnet','regtest'].includes(network))throw Error('Unsupported queue journal network');}
  private open(){return this.db??=new Promise<IDBDatabase>((resolve,reject)=>{const r=indexedDB.open('staking-arena-queue-'+this.network,1);r.onupgradeneeded=()=>r.result.createObjectStore('operations');r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Queue journal is blocked by another tab'));r.onsuccess=()=>resolve(r.result);});}
  async list(){const db=await this.open();return new Promise<Operation[]>((resolve,reject)=>{const t=db.transaction('operations'),r=t.objectStore('operations').getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
- async save(op:Operation){if(op.network&&op.network!==this.network)throw Error('Queue journal network mismatch');const db=await this.open();await new Promise<void>((resolve,reject)=>{const t=db.transaction('operations','readwrite',{durability:'strict'});t.objectStore('operations').put(op,op.id);t.oncomplete=()=>resolve();t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error);});}
+ async save(op:Operation){await this.saveAll([op]);}
+ async saveAll(ops:Operation[]){if(ops.some(op=>op.network&&op.network!==this.network))throw Error('Queue journal network mismatch');const db=await this.open();await new Promise<void>((resolve,reject)=>{const t=db.transaction('operations','readwrite',{durability:'strict'});for(const op of ops)t.objectStore('operations').put(op,op.id);t.oncomplete=()=>resolve();t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error);});}
 }
