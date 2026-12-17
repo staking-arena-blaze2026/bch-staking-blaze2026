@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {launchOptions} from './browser-options.mjs';
-const base=process.env.ARENA_VERIFY_URL??'https://staking-arena-blaze2026.github.io/staking-arena-blaze-site/';
+const base=process.env.ARENA_VERIFY_URL??'https://stakearena.bethechange.global/';
 const output=process.env.ARENA_VERIFY_OUTPUT??'/tmp/blaze-minimal-marketplace';
 await mkdir(output,{recursive:true});
 const browser=await chromium.launch(launchOptions);

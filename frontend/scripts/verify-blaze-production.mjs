@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import {chromium} from '@playwright/test';
-const base='https://staking-arena-blaze2026.github.io/staking-arena-blaze-site/';
+const base='https://stakearena.bethechange.global/';
 const expected=process.argv[2];
 const release=await fetch(base+'release.json?check='+Date.now()).then(r=>{assert.equal(r.status,200);return r.json();});
 if(expected)assert.equal(release.sourceCommit,expected);

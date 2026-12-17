@@ -7,12 +7,12 @@ import {chromium} from '@playwright/test';
 import {launchOptions} from './browser-options.mjs';
 const [expected,output]=process.argv.slice(2);
 assert.match(expected??'',/^[a-f0-9]{40}$/,'Pass the exact expected source commit');
-const base='https://staking-arena-blaze2026.github.io/staking-arena-blaze-site/';
+const base='https://stakearena.bethechange.global/';
 const response=await fetch(base+'release.json?verify='+Date.now(),{signal:AbortSignal.timeout(30000)});
 assert.equal(response.status,200);const release=await response.json();
 assert.equal(release.sourceCommit,expected);assert.equal(release.sourceBranch,'blaze2026');
 assert.equal(release.sourceRepository,'https://github.com/staking-arena-blaze2026/bch-staking-blaze2026');
-assert.equal(release.websiteRepository,'https://github.com/staking-arena-blaze2026/staking-arena-blaze-site');
+assert.equal(release.websiteRepository,'https://stakearena.bethechange.global/');
 assert.ok(Array.isArray(release.assets)&&release.assets.length>0);
 const checked=[];
 for(let start=0;start<release.assets.length;start+=4){

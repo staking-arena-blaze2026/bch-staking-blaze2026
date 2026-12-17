@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright-core';
 import {launchOptions} from './browser-options.mjs';
-const base='https://staking-arena-blaze2026.github.io/staking-arena-blaze-site/';
+const base='https://stakearena.bethechange.global/';
 const expected=process.argv[2];
 assert.match(expected??'',/^[a-f0-9]{40}$/);
 const release=await (await fetch(base+'release.json?verify='+Date.now())).json();

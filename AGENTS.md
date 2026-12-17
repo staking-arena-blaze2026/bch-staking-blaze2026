@@ -8,4 +8,4 @@ Do not import the original checkout's uncommitted changes as pre-existing work; 
 
 The existing original service uses its original directory and ports. For browser-only development here, run `npm run blaze:dev`, which uses public chipnet Electrum and port 5174. Do not run the legacy combined `npm run dev` without a separate private backend configuration. Full BCHN tests mutate chain state; use an isolated test environment rather than the original running node.
 
-The website is deployed by the native `staking-arena-blaze2026/staking-arena-blaze-site` fork. Its workflow builds this fork's `blaze2026` branch on a schedule and on manual dispatch. For immediate publication after a source push, run `gh workflow run deploy.yml --repo staking-arena-blaze2026/staking-arena-blaze-site`. No deployment may overwrite `scinklja/staking-arena-site`.
+The Blaze source fork deploys https://stakearena.bethechange.global/ from `blaze2026` via `.github/workflows/pages.yml`. Generated indexes live on `public-index`. For manual publication, run `gh workflow run pages.yml --ref blaze2026`. No deployment may overwrite `scinklja/staking-arena-site`.

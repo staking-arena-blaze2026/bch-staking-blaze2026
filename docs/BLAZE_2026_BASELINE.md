@@ -122,15 +122,7 @@ codex
 
 Have Codex read this document and `AGENTS.md`; make all future changes in this fork. Install dependencies using `npm ci --ignore-scripts` and `npm --prefix frontend ci --ignore-scripts`. Run `npm run blaze:dev` for browser-only chipnet development on http://127.0.0.1:5174, separate from the existing original service. This uses public Electrum and does not require a local wallet or BCHN. The legacy combined `npm run dev` requires a separate private backend configuration before use here; do not copy original wallet/node state or interrupt its services.
 
-`npm run blaze:build` preserves the pre-existing public-only chipnet production configuration and builds with `/staking-arena-blaze-site/` as the Pages base. The website fork's `deploy.yml` workflow checks out this repository's `blaze2026` branch, installs both lockfiles, builds, records generated assets and the exact source SHA in `release.json`, commits compiled output to its own `main`, and deploys only its own Pages. No cross-repository token or wallet credentials are stored. Its Actions job is guarded to run only in the new website repository.
-
-Source updates are checked every five minutes; GitHub may delay scheduled workflows. To publish immediately after pushing source changes:
-
-```bash
-gh workflow run deploy.yml --repo staking-arena-blaze2026/staking-arena-blaze-site
-```
-
-The original website remains at its original URL. Browser local state and wallet sessions may differ at the organization's distinct Pages origin, so imported configurations and wallet connections may need to be re-established.
+The source fork deploys [Stake Arena](https://stakearena.bethechange.global/) using GitHub Actions Pages. The workflow builds from `blaze2026` on relevant pushes and refreshes both networks at five-minute intervals. GitHub may delay scheduled runs. The `public-index` branch carries the vault and queue data and scanner checkpoints. To republish manually, run `gh workflow run pages.yml --ref blaze2026`.
 
 ## Completed fork verification (2026-11-14)
 

@@ -1,61 +1,82 @@
-name: Publish GitHub Pages frontend (manual only)
+name: Deploy BCH Blaze website
+
 on:
   workflow_dispatch:
-    inputs:
-      source:
-        description: Read-only data source (browser Electrum needs no API)
-        type: choice
-        default: electrum
-        options: [electrum, api]
-      electrum_endpoints:
-        description: Public chipnet WSS endpoints, comma separated
-        default: wss://chipnet.bch.ninja:50004,wss://chipnet.imaginary.cash:50004
-        required: false
-      api_url:
-        description: Verified independent HTTPS chipnet API URL (API mode only)
-        required: false
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+  push:
+    branches: [blaze2026]
+    paths:
+      - .github/workflows/pages.yml
+      - deploy/blaze/**
+      - frontend/**
+      - scripts/**
+      - src/**
+      - config/**
+      - artifacts/**
+      - contracts/**
+      - package*.json
+      - tsconfig.json
+      - ABOUT.md
+  schedule:
+    - cron: '2-57/5 * * * *'
+
 concurrency:
-  group: pages
+  group: blaze-pages
   cancel-in-progress: false
+
 jobs:
-  deploy:
+  build:
+    if: github.repository == 'staking-arena-blaze2026/bch-staking-blaze2026' && github.ref == 'refs/heads/blaze2026'
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: public-index
+          path: index-data
       - uses: actions/setup-node@v4
         with:
           node-version-file: frontend/.node-version
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - name: Validate live API
-        if: ${{ inputs.source == 'api' }}
-        env:
-          API_URL: ${{ inputs.api_url }}
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - run: |
+          npm ci --ignore-scripts
+          npm --prefix frontend ci --ignore-scripts
+      - name: Refresh both networks and build
         run: |
-          node --input-type=module <<'JS'
-          const url=new URL(process.env.API_URL);
-          if(url.protocol!=='https:'||url.username||url.password)throw Error('HTTPS public API required');
-          const response=await fetch(url.href.replace(/\/$/,'')+'/health');
-          const body=await response.json();
-          if(!response.ok||body.chain!=='chipnet'||!body.health.connected||!body.tip||Date.now()-Date.parse(body.health.updatedAt)>30000)throw Error('Independent chipnet API must be healthy before publication');
-          JS
-      - run: npm ci
-      - run: npm --prefix frontend ci
-      - run: npm --prefix frontend run build
-        env:
-          VITE_INDEXER_MODE: ${{ inputs.source || 'electrum' }}
-          VITE_ELECTRUM_ENDPOINTS: ${{ inputs.electrum_endpoints || 'wss://chipnet.bch.ninja:50004,wss://chipnet.imaginary.cash:50004' }}
-          VITE_API_BASE_URL: ${{ inputs.api_url }}
-      - uses: actions/configure-pages@v5
+          INDEX_BUDGET=1500 npx tsx scripts/update-public-index.ts index-data/public-index
+          cp -a index-data/public-index frontend/public/
+          npm run blaze:build
+          node deploy/blaze/write-release.mjs frontend/.pages-production
+      - name: Persist public scanner state
+        working-directory: index-data
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add --all -- public-index
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh public indexes for ${GITHUB_SHA}"
+            git push origin HEAD:public-index
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: frontend/dist
-      - id: deploy
-        uses: actions/deploy-pages@v4
+          path: frontend/.pages-production
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

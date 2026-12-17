@@ -2,7 +2,7 @@ import {chromium} from '@playwright/test';
 import {writeFile,readFile,mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
-const root=resolve('../.verification-artifacts/deployment-migration'),base='https://staking-arena-blaze2026.github.io/staking-arena-blaze-site/';
+const root=resolve('../.verification-artifacts/deployment-migration'),base='https://stakearena.bethechange.global/';
 const config={version:3,genesis:'fa5bae8625e61ec15a9d1527157f1e544d6d4bee9a1a268095099320e33e8c86',stakingAsset:{kind:'bch'},rewardAsset:{kind:'bch'},epoch:1794738991,periodSeconds:360,periods:9,cap:'1000'};
 await mkdir(root,{recursive:true});
 const release=await fetch(base+'release.json?migration='+Date.now()).then(r=>r.json());

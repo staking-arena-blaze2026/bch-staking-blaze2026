@@ -22,3 +22,5 @@ frontend/.pages-production/
 
 # Native Blaze website deployment checkout only.
 .deployment/
+
+/frontend/public/public-index/
