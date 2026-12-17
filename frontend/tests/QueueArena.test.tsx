@@ -734,3 +734,55 @@ it('shows published rewards immediately and refreshes cells without replacing th
  expect(within(table).getByRole('link',{name:'Vault 1'}).closest('tr')).toBe(row);
  expect(queueCall).not.toHaveBeenCalledWith(expect.objectContaining({operation:'reportedQueue'}),[],expect.any(AbortSignal));
 });
+
+it('splits vaults by remaining rewards and moves rows when live balances change',async()=>{
+ window.location.hash='#/v3/offers';
+ const fundedId='01'.repeat(32),depletedId='02'.repeat(32),unknownId='03'.repeat(32);
+ const listed=(vaultId:string)=>({...config,anchor:{...config.anchor,genesis:vaultId}});
+ const reward=(vaultId:string,remaining:string,updatedAt:string)=>({network:'chipnet' as const,vaultId,remaining,updatedAt,
+  schedule:{available:'0',nextRelease:remaining==='0'?null:config.parameters.epoch}});
+ const cachedAt=new Date(Date.now()-120000).toISOString();
+ vi.mocked(loadQueuePage).mockResolvedValue({network:'chipnet',vaults:[
+  {...listed(fundedId),rewardSnapshot:reward(fundedId,'2000',cachedAt)},
+  {...listed(depletedId),rewardSnapshot:reward(depletedId,'0',cachedAt)},
+  listed(unknownId),
+ ],pages:[]});
+ let observe:((value:CatalogObservation)=>void)|undefined;
+ vi.mocked(queueCall).mockImplementation(async (request,_keys,_signal,receive)=>{
+  if(request.operation==='catalog'){observe=receive;return new Promise(()=>{});}
+  return [];
+ });
+ render(<QueueArena/>);
+ const links=()=>within(screen.getByRole('table')).queryAllByRole('link').map(link=>link.getAttribute('href'));
+ const vaultPath=(vaultId:string)=>'#/v3/vault/'+vaultId;
+ await waitFor(()=>expect(links()).toEqual([vaultPath(fundedId),vaultPath(unknownId)]));
+ await waitFor(()=>expect(observe).toBeDefined());
+ const updatedAt=new Date().toISOString();
+ await act(async()=>observe!({vaultId:fundedId,kind:'reward',reward:reward(fundedId,'0',updatedAt)}));
+ expect(links()).toEqual([vaultPath(unknownId)]);
+ const depletedLink=screen.getByRole('link',{name:'Depleted vaults'});
+ expect(depletedLink.parentElement).toContainElement(screen.getByRole('button',{name:'Next'}));
+ fireEvent.click(depletedLink);
+ await screen.findByRole('heading',{name:'Depleted vaults'});
+ expect(links()).toEqual([vaultPath(fundedId),vaultPath(depletedId)]);
+ await act(async()=>observe!({vaultId:depletedId,kind:'reward',reward:reward(depletedId,'2000',updatedAt)}));
+ expect(links()).toEqual([vaultPath(fundedId)]);
+ fireEvent.click(screen.getByRole('link',{name:'Known vaults'}));
+ await screen.findByRole('heading',{name:'Known vaults'});
+ expect(links()).toEqual([vaultPath(depletedId),vaultPath(unknownId)]);
+});
+
+it('finds depleted vaults on later public index pages',async()=>{
+ window.location.hash='#/v3/depleted';
+ const firstPage='pages/'+'10'.repeat(32)+'.json',lastPage='pages/'+'11'.repeat(32)+'.json';
+ const vaultId='04'.repeat(32);
+ const empty={...config,anchor:{...config.anchor,genesis:vaultId},
+  rewardSnapshot:{network:'chipnet',vaultId,remaining:'0',updatedAt:new Date().toISOString()}};
+ vi.mocked(loadQueuePage).mockImplementation(async (_network,path)=>({
+  network:'chipnet',vaults:path===lastPage?[empty]:[config],pages:path==='index.json'?[firstPage,lastPage]:[],
+ }));
+ render(<QueueArena/>);
+ expect(await screen.findByRole('link',{name:'Vault 1'})).toHaveAttribute('href','#/v3/vault/'+vaultId);
+ expect(screen.queryByText('No depleted vaults found.')).toBeNull();
+ expect(screen.getByRole('button',{name:'Next'})).toBeDisabled();
+});

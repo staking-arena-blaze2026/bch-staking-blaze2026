@@ -325,4 +325,10 @@ footer a{color:inherit}
 .queue-marketplace th:nth-child(2),.queue-marketplace th:nth-child(5){width:17%}
 .queue-marketplace th:nth-child(3),.queue-marketplace th:nth-child(4){width:25%}
 .queue-marketplace th,.v3-arena .queue-marketplace td{padding-inline:clamp(8px,1.3vw,16px)}
-@media(max-width:560px){.queue-marketplace td:first-child{grid-row:1 / span 5}}
+.queue-catalog-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.queue-catalog-controls>.button{margin-inline-start:auto}
+@media(max-width:560px){
+ .queue-marketplace td:first-child{grid-row:1 / span 5}
+ .queue-catalog-controls{gap:6px}
+ .v3-arena .queue-catalog-controls button:not(.button),.queue-catalog-controls>.button{padding-inline:10px}
+}

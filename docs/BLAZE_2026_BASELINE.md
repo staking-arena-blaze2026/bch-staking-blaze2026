@@ -239,3 +239,5 @@ Inline vault and offer submission recovery: the transaction error can resume the
 Create Vault reward amounts: CashToken rewards default to one token per release. The form keeps separate CashToken and BCH amounts while switching reward asset types. This is post-baseline presentation work.
 
 What changed page: the banner links to a styled web transcription of the supplied [Stake Arena Development PDF](https://stakearena.bethechange.global/Stake%20Arena%20Development.pdf). The article preserves the PDF's wording, order, emphasis and link destinations. This is post-baseline presentation work.
+
+Depleted vaults: the marketplace groups vaults with zero reported reward remaining in a separate paginated list. Unavailable balances stay in Known vaults, and new reward observations update which list shows each vault. This is post-baseline presentation work.

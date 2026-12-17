@@ -3,7 +3,7 @@ import {createBrandArtwork} from './brandArtwork';
 import {fetchTokenMetadata} from './tokenMetadata';
 import {catalogDate,catalogIsStale,queueCatalogColumns,queueConfigStorage,savedQueuePublicIds,warmQueuePage} from './queueCatalog';
 import {queueCount,rememberQueueCount,countDescription} from './queueCounts';
-import {queueReward,rememberQueueReward} from './queueRewards';
+import {isDepletedVault,queueReward,rememberQueueReward} from './queueRewards';
 import {localTimestamp} from './localTime';
 import type {TokenMetadata} from './tokenMetadata';
 import type {V3Network} from '../../src/v3/network';
@@ -49,7 +49,7 @@ export function startPublicPreview(){
   const table=document.createElement('table');table.className='marketplace-table queue-marketplace';
   const head=table.createTHead().insertRow();for(const label of queueCatalogColumns){const th=el('th',label);th.setAttribute('scope','col');head.append(th);}
   const body=table.createTBody();let number=0;
-  for(const [id,{config:c}]of rows){if(conflicts.has(id)||number>=20)continue;const row=body.insertRow(),link=el('a',String(++number)) as HTMLAnchorElement;link.className='marketplace-link';link.href=`#/v3/vault/${id}`;link.setAttribute('aria-label',`Vault ${number}`);row.insertCell().append(link);
+  for(const [id,{config:c}]of rows){if(conflicts.has(id)||number>=20||isDepletedVault(network,id))continue;const row=body.insertRow(),link=el('a',String(++number)) as HTMLAnchorElement;link.className='marketplace-link';link.href=`#/v3/vault/${id}`;link.setAttribute('aria-label',`Vault ${number}`);row.insertCell().append(link);
    const reward=queueReward(network,id),schedule=reward?.schedule;
    const remaining=row.insertCell(),release=row.insertCell(),available=row.insertCell();
    const stale=reward&&catalogIsStale(reward.updatedAt)?' · Stale':'';
@@ -88,6 +88,9 @@ export function startPublicPreview(){
    updated.append(time,catalogIsStale(updatedAt)?' · Stale':'');
   }else updated.append('Unavailable');
   panel.append(table);
+  const controls=el('div','');controls.className='queue-catalog-controls';
+  const depleted=el('a','Depleted vaults') as HTMLAnchorElement;
+  depleted.className='button';depleted.href='#/v3/depleted';controls.append(depleted);panel.append(controls);
   root.hidden=false;
  };
  try{

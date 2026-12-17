@@ -23,6 +23,10 @@ export function queueReward(network:string,vaultId:string){
  }catch{/* Storage is optional. */}
 }
 
+export function isDepletedVault(network:string,vaultId:string){
+ return queueReward(network,vaultId)?.remaining==='0';
+}
+
 export function rememberQueueReward(network:string,vaultId:string,value:unknown){
  if(!valid(network,vaultId,value))return;
  const k=key(network,vaultId),previous=queueReward(network,vaultId);

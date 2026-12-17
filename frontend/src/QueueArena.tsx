@@ -2,7 +2,7 @@ import {creationValidation,offerValidation} from './queueFormValidation';
 import {minimumReward,MAX_RELEASE} from '../../src/queue/model';
 import {errorMessage} from '../../src/queue/funding';
 import {confirmPreparation,QueuePreparationDialog,type PreparationConfirmation} from './QueuePreparationDialog';
-import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 import {parameters,ZERO,rewardStatus,validateScore,type Offer,type Parameters,type Score} from '../../src/queue/model';
 import type {Config,QueueIndexer} from '../../src/queue/chain';
 import type {Operation,Intent} from '../../src/queue/wallet';
@@ -19,7 +19,7 @@ import {useTokenMetadata} from './useAssetAmounts';
 import {tokenIdentity} from './tokenMetadata';
 import type {CatalogObservation} from '../../src/queue/catalog';
 import type {QueueCandidate} from '../../src/queue/public-index';
-import {markQueueRewardFailed,queueReward,rememberQueueReward} from './queueRewards';
+import {isDepletedVault,markQueueRewardFailed,queueReward,rememberQueueReward,subscribeQueueReward} from './queueRewards';
 import {QueueCatalogUpdated,QueueRewardCells} from './QueueCatalogData';
 import {QueueReleaseSchedule} from './QueueReleaseSchedule';
 import {DurationSummary} from './DurationSummary';
@@ -40,6 +40,8 @@ export function parseQueueConfig(value:unknown):Config{
 }
 function saved(){try{return JSON.parse(localStorage.getItem(storage)??'[]').flatMap((v:unknown)=>{try{return [parseQueueConfig(v)];}catch{return [];}});}catch{return [];} }
 const id=(c:Config)=>c.anchor.genesis;
+const catalogPageSize=20;
+const depletedRoute='#/v3/depleted';
 const unconfirmedVaultLabel='Unconfirmed (0-conf) · Provisional';
 type Receipt=({kind:'vault';vaultId:string}|{kind:'offer';vaultId:string;offerId:string})&
  {txid?:string;dismissed?:boolean;observed?:boolean};
@@ -111,7 +113,9 @@ function SubmissionDialog({receipt,dismiss}:{receipt:Receipt;dismiss:()=>void}){
 
 export default function QueueArena(){
  const [route,setRoute]=useState(location.hash),creating=route==='#/v3'||route==='#/create',myOffers=route==='#/v3/my-offers'||route==='#/my-offers',selectedId=route.match(/^#\/(?:v3\/)?vault\/([a-f0-9]{64})$/)?.[1];
- const [savedConfigs,setConfigs]=useState<Config[]>(saved),[pages,setPages]=useState<string[]>([]),[page,setPage]=useState(0),[ready,setReady]=useState(false),[catalogError,setCatalogError]=useState('');
+ const depleted=route===depletedRoute;
+ const [savedConfigs,setConfigs]=useState<Config[]>(saved),[pages,setPages]=useState<string[]>([]),[requestedPage,setPage]=useState(0),[ready,setReady]=useState(false),[catalogError,setCatalogError]=useState('');
+ const catalogHeading=useRef<HTMLHeadingElement>(null),previousRoute=useRef(route);
  const [publication,setPublication]=useState<{updatedAt:string;online?:number;pending?:Record<string,string>;errors?:string[]}>(),[publicIds,setPublicIds]=useState(()=>savedQueuePublicIds(activeNetwork));
  const [liveCandidates,setLiveCandidates]=useState<Map<string,QueueCandidate>>(()=>new Map());
  const liveCandidatesRef=useRef(liveCandidates);
@@ -164,7 +168,24 @@ export default function QueueArena(){
   for(const [vaultId,candidate] of liveCandidates)if(!publicIds.has(vaultId))byId.set(vaultId,candidate.config);
   return [...byId.values()];
  },[savedConfigs,liveCandidates,publicIds]);
- const catalogVaults=useMemo(()=>configs.filter(c=>publicIds.has(id(c))||liveCandidates.has(id(c))),[configs,publicIds,liveCandidates]);
+ const publicVaults=useMemo(()=>configs.filter(c=>publicIds.has(id(c))||liveCandidates.has(id(c))),[configs,publicIds,liveCandidates]);
+ const subscribeCatalog=useCallback((listener:()=>void)=>{
+  const cleanup=publicVaults.map(c=>subscribeQueueReward(activeNetwork,id(c),listener));
+  return ()=>cleanup.forEach(unsubscribe=>unsubscribe());
+ },[publicVaults]);
+ const depletedIds=useSyncExternalStore(subscribeCatalog,()=>publicVaults.filter(c=>isDepletedVault(activeNetwork,id(c))).map(id).join(' '));
+ const catalogVaults=useMemo(()=>{
+  const emptyVaults=new Set(depletedIds.split(' '));
+  return publicVaults.filter(c=>emptyVaults.has(id(c))===depleted);
+ },[publicVaults,depletedIds,depleted]);
+ const page=Math.min(requestedPage,Math.max(0,Math.ceil(catalogVaults.length/catalogPageSize)-1));
+ useLayoutEffect(()=>{
+  if(route!==previousRoute.current&&(depleted||previousRoute.current===depletedRoute)&&catalogHeading.current){
+   setPage(0);
+   catalogHeading.current.focus();
+  }
+  previousRoute.current=route;
+ },[route,depleted]);
  const isPublic=(vaultId:string)=>publicIds.has(vaultId)||liveCandidates.has(vaultId);
  const isProvisional=(vaultId:string)=>!publicIds.has(vaultId)&&liveCandidates.get(vaultId)?.status==='provisional';
  const confirmationLabel=(vaultId:string)=>isProvisional(vaultId)?unconfirmedVaultLabel:'Confirmed on-chain';
@@ -245,16 +266,16 @@ export default function QueueArena(){
  function reveal(receipt:Receipt){
   updateReceipts(old=>old.map(other=>sameReceipt(other,receipt)?{...other,dismissed:true}:other));
   setHighlight(receipt);
-  location.hash=receipt.kind==='vault'?'#/v3/offers':'#/v3/vault/'+receipt.vaultId;
+  location.hash=receipt.kind==='vault'?(isDepletedVault(activeNetwork,receipt.vaultId)?depletedRoute:'#/v3/offers'):'#/v3/vault/'+receipt.vaultId;
  }
  useLayoutEffect(()=>{
   if(!highlight||highlightTimer.current!==undefined)return;
   if(highlight.kind==='vault'){
-   if(!browsing)return;
+   if(!browsing||(isDepletedVault(activeNetwork,highlight.vaultId)!==depleted))return;
    const index=catalogVaults.findIndex(c=>id(c)===highlight.vaultId);
    if(index<0){setHighlight(undefined);return;}
-   const targetPage=Math.floor(index/20);
-   if(page!==targetPage){setPage(targetPage);return;}
+   const targetPage=Math.floor(index/catalogPageSize);
+   if(requestedPage!==targetPage){setPage(targetPage);return;}
   }else if(selectedId!==highlight.vaultId)return;
   const row=document.getElementById(receiptRow(highlight));
   if(!row)return;
@@ -292,10 +313,12 @@ export default function QueueArena(){
  }):[];
  const visibleOwners=ownerOffers.filter(({row})=>offerFilter==='All'||row.status===offerFilter);
  const recoveryOps=ops.filter(op=>needsQueueRecovery(op)&&(!myOffers||owner&&op.owner?.publicKey===owner));
- const catalogPage=useMemo(()=>catalogVaults.slice(page*20,(page+1)*20),[catalogVaults,page]);
+ const catalogPage=useMemo(()=>catalogVaults.slice(page*catalogPageSize,(page+1)*catalogPageSize),[catalogVaults,page]);
+ const nextIndexPage=pages[0];
+ const loadingCatalogPage=browsing&&ready&&!catalogError&&!!nextIndexPage&&catalogVaults.length<(requestedPage+1)*catalogPageSize;
  useEffect(()=>{
-  if(!highlight)setPage(old=>Math.min(old,Math.max(0,Math.ceil(catalogVaults.length/20)-1)));
- },[catalogVaults.length,highlight]);
+  if(!loadingCatalogPage&&!highlight&&requestedPage!==page)setPage(page);
+ },[loadingCatalogPage,highlight,requestedPage,page]);
  const catalogIds=useMemo(()=>catalogPage.map(id),[catalogPage]);
  const displayConfigs=creating?[]:myOffers?visibleOwners.map(({config})=>config):selectedConfig?[selectedConfig]:catalogPage;
  const tokenMetadata=useTokenMetadata(activeNetwork,[
@@ -492,7 +515,10 @@ export default function QueueArena(){
   void check();
   return()=>{active=false;};
  },[awaitingPublication,creationIds,publication]);
- useLayoutEffect(()=>{if(ready||catalogVaults.length||creating||myOffers||selectedId)document.getElementById('arena-public-preview')?.remove();},[ready,catalogVaults.length,creating,myOffers,selectedId]);
+ useLayoutEffect(()=>{if(ready||publicVaults.length||creating||myOffers||selectedId||depleted)document.getElementById('arena-public-preview')?.remove();},[ready,publicVaults.length,creating,myOffers,selectedId,depleted]);
+ useEffect(()=>{
+  if(loadingCatalogPage&&!refreshing)void discover(nextIndexPage);
+ },[loadingCatalogPage,refreshing,nextIndexPage]);
  useEffect(()=>{if((myOffers||selectedId&&!selectedConfig)&&pages.length)void discover(pages[0]);},[myOffers,selectedId,!!selectedConfig,pages.join(',')]);
  const configRevision=encode(configs),selectedRevision=selectedConfig?encode(selectedConfig):'';
  useEffect(()=>{
@@ -877,7 +903,7 @@ export default function QueueArena(){
  {creating?<><form className="form-panel" noValidate onSubmit={e=>{e.preventDefault();create();}}><h1>Create Vault</h1><p>Create the vault, queue and complete reward reserve together. Wallet preparation runs automatically if needed.</p><fieldset disabled={busy}><div className="form-grid"><div className="queue-asset-fields"><label>Staking asset<select aria-label="Staking asset" value={stakeKind} onChange={e=>setStakeKind(e.target.value)}><option value="bch">BCH</option><option value="token">CashToken</option></select></label>{stakeKind==='token'&&<label>Staking token category<input aria-label="Staking token category" aria-describedby="queue-error-stakingCategory" aria-invalid={!!creation.errors.stakingCategory} value={stakeCategory} onChange={e=>setStakeCategory(e.target.value)} maxLength={64}/>{fieldError('stakingCategory',creation.errors.stakingCategory)}</label>}</div><div className="queue-asset-fields"><label>Reward asset<select aria-label="Reward asset" value={rewardKind} onChange={e=>setRewardKind(e.target.value)}><option value="bch">BCH</option><option value="token">CashToken</option></select></label>{rewardKind==='token'&&<label>Reward token category<input aria-label="Reward token category" aria-describedby="queue-error-rewardCategory" aria-invalid={!!creation.errors.rewardCategory} value={rewardCategory} onChange={e=>setRewardCategory(e.target.value)} maxLength={64}/>{fieldError('rewardCategory',creation.errors.rewardCategory)}</label>}</div><label>{releaseLabel}<input aria-label={releaseLabel} aria-describedby="queue-error-cap" aria-invalid={!!creation.errors.cap} value={cap} onChange={e=>setCap(e.target.value)} inputMode={rewardKind==='bch'?'decimal':'numeric'}/>{fieldError('cap',creation.errors.cap)}{releaseRange&&releaseRange!==creation.errors.cap&&<small>{releaseRange}</small>}</label><label>Release interval (minutes)<input type="number" min={minimumMinutes(activeNetwork)} step={minimumMinutes(activeNetwork)} aria-label="Release interval (minutes)" aria-describedby="queue-error-interval" aria-invalid={!!creation.errors.interval} value={interval} onChange={e=>setReleaseInterval(e.target.value)}/>{fieldError('interval',creation.errors.interval)}</label><label>Number of releases<input type="number" min="1" max="1000" aria-label="Number of releases" aria-describedby="queue-error-releases" aria-invalid={!!creation.errors.releases} value={releases} onChange={e=>setReleases(e.target.value)}/>{fieldError('releases',creation.errors.releases)}</label><label>Schedule starts (local time)<input type="datetime-local" step="1" aria-label="Schedule starts (local time)" aria-describedby="queue-error-epoch" aria-invalid={!!creation.errors.epoch} value={epoch} onChange={e=>setEpoch(e.target.value)}/>{fieldError('epoch',creation.errors.epoch)}</label></div>{creationPreview&&<dl><dt>Total reward reserve</dt><dd>{displayAsset(creationPreview.rewardCategory,creationPreview.cap*BigInt(creationPreview.releases))}</dd><dt>Schedule duration</dt><dd>{formatDuration(creationPreview.interval*creationPreview.releases)}</dd><dt>Final scheduled release (local time)</dt><dd>{localTimestamp(creationPreview.epoch+creationPreview.interval*creationPreview.releases)}</dd></dl>}<p>Transactions: {review?.quote?.transactions??'calculated before approval'} · Wallet approvals: {review?.quote?.approvals??'calculated before approval'}</p><p>Estimated network fee: {review?.intent.kind==='create'?(review.quote?.totalFee??review.plan.fee)+' sats':'calculated from wallet inputs before approval'}</p>{review?.intent.kind==='create'&&<p>Total wallet BCH committed, including fee: {review.quote?.walletDebit??review.walletDebit} sats</p>}</fieldset>{actionFeedback}{!creationPreview&&<p>Correct the highlighted fields to create the vault.</p>}<button type="submit" disabled={!canRequest||busy||!creationPreview||continuingSubmission}>Create Vault</button></form>
  {(busy||creations.length>0||messageRoute.current===route&&message)&&<section className="panel" aria-label="Vault creation status"><h2>Vault creation status</h2><div role="status">{messageRoute.current===route&&message&&<p>{message}</p>}</div>{creations.length>0&&<>{discoveryControls}{creations.map(creationStatus)}</>}</section>}
  {recoveryPanel}</>:myOffers?ownerSection:selectedId?<>
-  <a href="#/v3/offers">← All vaults</a><h1>Vault {selectedId.slice(0,12)}</h1>{creations.filter(o=>o.txid===selectedId).map(creationStatus)}{!selectedConfig?<p>Finding this vault in public discovery… {catalogError}</p>:<>
+  {isDepletedVault(activeNetwork,selectedId)?<a href={depletedRoute}>← Depleted vaults</a>:<a href="#/v3/offers">← All vaults</a>}<h1>Vault {selectedId.slice(0,12)}</h1>{creations.filter(o=>o.txid===selectedId).map(creationStatus)}{!selectedConfig?<p>Finding this vault in public discovery… {catalogError}</p>:<>
    <div className="queue-vault-layout"><section className="panel queue-vault-details" aria-label="Vault details"><h2>Vault details</h2><div className="queue-vault-summary-grid"><div className="queue-vault-data"><p><span>{publicIds.has(selectedId)?'Published configuration':isPublic(selectedId)?'Live public listing':'Saved configuration'}</span>{isPublic(selectedId)&&<> · {confirmationLabel(selectedId)}</>}</p><dl className="terms"><div><dt>Staking asset</dt><dd>{displayAsset(selectedConfig.parameters.stakingCategory)}</dd></div><div><dt>Reward asset</dt><dd>{selectedConfig.parameters.rewardCategory===ZERO?'BCH':tokenIdentity(selectedConfig.parameters.rewardCategory,tokenMetadata(selectedConfig.parameters.rewardCategory))}</dd></div><div><dt>Total max reward</dt><dd>{displayAsset(selectedConfig.parameters.rewardCategory,selectedConfig.parameters.cap*BigInt(selectedConfig.parameters.releases))}</dd></div><div><dt>Reward per release</dt><dd>{displayAsset(selectedConfig.parameters.rewardCategory,selectedConfig.parameters.cap)}</dd></div><div><dt>Release interval</dt><dd>{formatDuration(selectedConfig.parameters.interval)}</dd></div><div><dt>Scheduled releases</dt><dd>{selectedConfig.parameters.releases}</dd></div><div><dt>Starts (local time)</dt><dd>{localTimestamp(selectedConfig.parameters.epoch)}</dd></div></dl><p role="status">{selectedError?`${selectedError}. ${snapshot?'Showing the last reported queue and reserve.':'Live queue and reserve are unavailable.'}`:snapshot?'Provider-reported blockchain state · provisional':'Loading live queue and reserve…'}</p>
    {selectedError&&<button type="button" disabled={retrying} onClick={()=>retryVerification(version=>version+1)}>Retry verification</button>}
    {snapshot&&<dl className="terms"><div><dt>Remaining reserve</dt><dd>{displayAsset(selectedConfig.parameters.rewardCategory,snapshot.state.reserve)}</dd></div></dl>}
@@ -897,20 +923,29 @@ export default function QueueArena(){
    })}</tbody></table></div>:null}
    {snapshot&&!snapshot.ordered.length&&!pendingQueue?.size&&<p>No offers waiting.</p>}</section>{ownerSection}</div>
   </>}
- </>:<section className="v3-known"><h1>Known vaults</h1>{discoveryControls}
+ </>:<section className="v3-known"><h1 ref={catalogHeading} tabIndex={-1}>{depleted?'Depleted vaults':'Known vaults'}</h1>{discoveryControls}
  <QueueCatalogUpdated network={activeNetwork} vaultIds={catalogIds} now={now}/>
  <table className="marketplace-table queue-marketplace"><thead><tr>{queueCatalogColumns.map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
  <tbody>{catalogPage.map((c,n)=>{
   const highlighted=highlight?.kind==='vault'&&highlight.vaultId===id(c);
   return <tr key={id(c)} id={'vault-row-'+id(c)} tabIndex={highlighted?-1:undefined} className={highlighted?'queue-row-highlight':undefined}>
-   <td><a className="marketplace-link" aria-label={'Vault '+(page*20+n+1)} href={'#/v3/vault/'+id(c)}>{page*20+n+1}</a></td>
+   <td><a className="marketplace-link" aria-label={'Vault '+(page*catalogPageSize+n+1)} href={'#/v3/vault/'+id(c)}>{page*catalogPageSize+n+1}</a></td>
    <QueueRewardCells network={activeNetwork} vaultId={id(c)} category={c.parameters.rewardCategory} metadata={tokenMetadata(c.parameters.rewardCategory)} now={now}/>
    <td data-label={queueCatalogColumns[4]}>{displayAsset(c.parameters.stakingCategory)}
     {isProvisional(id(c))&&<small className="queue-vault-confirmation">{unconfirmedVaultLabel}</small>}
    </td>
    <QueueCountCell network={activeNetwork} vaultId={id(c)} now={now}/>
   </tr>;
- })}</tbody></table>{ready&&!catalogVaults.length&&<p>No linked-list vaults have been discovered yet.</p>}<div><button disabled={!page} onClick={()=>setPage(p=>p-1)}>Previous</button><button disabled={(page+1)*20>=catalogVaults.length&&!pages.length} onClick={()=>{if((page+1)*20>=catalogVaults.length&&pages[0])void discover(pages[0]).then(loaded=>{if(loaded)setPage(p=>p+1);});else setPage(p=>p+1);}}>Next</button></div></section>}
+ })}</tbody></table>
+ {loadingCatalogPage&&<p role="status">Loading more vaults…</p>}
+ {ready&&!catalogError&&!loadingCatalogPage&&!catalogVaults.length&&<p>{depleted?'No depleted vaults found.':publicVaults.length?'All known vaults are depleted.':'No linked-list vaults have been discovered yet.'}</p>}
+ <div className="queue-catalog-controls">
+  <nav className="marketplace-pagination" aria-label="Vault pages">
+   <button type="button" disabled={!page} onClick={()=>setPage(page-1)}>Previous</button>
+   <button type="button" disabled={requestedPage!==page||((page+1)*catalogPageSize>=catalogVaults.length&&(!nextIndexPage||!!catalogError))} onClick={()=>setPage(page+1)}>Next</button>
+  </nav>
+  <a className="button" href={depleted?'#/v3/offers':depletedRoute}>{depleted?'Known vaults':'Depleted vaults'}</a>
+ </div></section>}
  {!creating&&!myOffers&&!selectedId&&message&&messageRoute.current===route&&<p role="status">{message}</p>}
  {!!recoveryOps.length&&<details ref={recoveryDetails} className="advanced"><summary>Transaction recovery ({recoveryOps.length})</summary>{recoveryOps.map(o=><article key={o.id} id={'queue-operation-'+o.id} tabIndex={-1}><p>{o.intent.kind==='recover'?'Old request resolution':o.intent.kind==='create'&&['seed-funding','queue-funding'].includes(o.step)?'Old vault request':o.intent.kind} · {o.step} · {o.supersededBy&&o.reservationResolution==='conflict'?'resolved':o.stage}{o.signing==='uncertain'||o.signing==='requested'?' · Signing status unknown':''} · {o.txid}</p>{o.intent.kind==='create'&&o.intent.parameters&&<p>Reward reserve: {displayAsset(o.intent.parameters.rewardCategory,o.intent.parameters.cap*BigInt(o.intent.parameters.releases))}</p>}{o.intent.kind==='insert'&&o.intent.terms&&<p>Stake: {displayAsset(o.intent.config.parameters.stakingCategory,o.intent.terms.stake)} · Requested reward: {displayAsset(o.intent.config.parameters.rewardCategory,o.intent.terms.reward)}</p>}{o.error&&<details><summary>Inspection details</summary><p>{o.error}</p></details>}{o.raw&&['seed-funding','queue-funding'].includes(o.step)&&!o.supersededBy&&<button type="button" disabled={busy||!canRequest} onClick={()=>void prepare({kind:'recover',operationId:o.id})}>Resolve old request</button>}<button disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id})}>Inspect / resume</button>{o.raw&&o.stage==='signed'&&!needsInspection(o)&&['action','wallet-preparation','wallet-recovery'].includes(o.step)&&<button disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id,retry:true})}>Retry identical transaction</button>}{!o.raw&&!o.txid&&!o.signedEvidence&&o.stage==='review'&&['unsigned','rejected'].includes(o.signing)&&<button disabled={busy} onClick={()=>void queueCall({operation:'discard',id:o.id}).then(operations).catch(e=>setMessage(String(e)))}>Discard unsigned request</button>}</article>)}</details>}
  </div>;
