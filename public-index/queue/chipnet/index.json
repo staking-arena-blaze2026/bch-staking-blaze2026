@@ -1,0 +1,80 @@
+{
+  "network": "chipnet",
+  "financialAuthority": false,
+  "updatedAt": "2026-12-17T08:19:43.517Z",
+  "total": 2,
+  "vaults": [
+    {
+      "parameters": {
+        "stakingCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "rewardCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "epoch": 1795032704,
+        "interval": 43200,
+        "releases": 6,
+        "cap": "2000"
+      },
+      "identity": {
+        "vault": "a1f9c71550697d475b73e4567e2c81549b764a23f95a6fba43ca8e901b8006ee",
+        "queue": "ad554f61aae10ab1566a951c5cb7545ae76654a3e6a584f7cb2587d273791139"
+      },
+      "anchor": {
+        "genesis": "086cbdbacc29f78f412b7e49e02fee17de266407a632c891bacca4a4b935f15a",
+        "creator": "03c03dd7d70d260d76e4d7cedb1fbe0d8af680f8247b912bc2bd1a9697ec7306b7"
+      },
+      "offerCount": {
+        "network": "chipnet",
+        "vaultId": "086cbdbacc29f78f412b7e49e02fee17de266407a632c891bacca4a4b935f15a",
+        "waiting": 1,
+        "updatedAt": "2026-12-17T08:19:43.432Z"
+      },
+      "rewardSnapshot": {
+        "network": "chipnet",
+        "vaultId": "086cbdbacc29f78f412b7e49e02fee17de266407a632c891bacca4a4b935f15a",
+        "remaining": "12000",
+        "updatedAt": "2026-12-17T08:19:43.336Z",
+        "schedule": {
+          "available": "12000",
+          "nextRelease": null
+        }
+      }
+    },
+    {
+      "parameters": {
+        "stakingCategory": "e27140c714ca01e0143c4a5d42a20dcbd356e68846b8321d680535b91219921a",
+        "rewardCategory": "84c7fe833ade565aeee5a46d407c7f2da02902f7e6b6c07826dd8d21efb7b3a7",
+        "epoch": 1795477906,
+        "interval": 43200,
+        "releases": 10,
+        "cap": "12"
+      },
+      "identity": {
+        "vault": "79c862687d6a3d5ed4d01761f39b25032fe21099f67e9388d30674fe646e9d4b",
+        "queue": "d37b14593c1debb6e44418013ee626de21e6e3eb856d4ed7a218b3b4f2fe4ae0"
+      },
+      "anchor": {
+        "genesis": "f0f9234570a3ad826dd6823569213730fbe62fc6464e5fa2c68a0a0649c19137",
+        "creator": "03c03dd7d70d260d76e4d7cedb1fbe0d8af680f8247b912bc2bd1a9697ec7306b7"
+      },
+      "offerCount": {
+        "network": "chipnet",
+        "vaultId": "f0f9234570a3ad826dd6823569213730fbe62fc6464e5fa2c68a0a0649c19137",
+        "waiting": 0,
+        "updatedAt": "2026-12-17T08:19:43.427Z"
+      },
+      "rewardSnapshot": {
+        "network": "chipnet",
+        "vaultId": "f0f9234570a3ad826dd6823569213730fbe62fc6464e5fa2c68a0a0649c19137",
+        "remaining": "120",
+        "updatedAt": "2026-12-17T08:19:43.332Z",
+        "schedule": {
+          "available": "120",
+          "nextRelease": null
+        }
+      }
+    }
+  ],
+  "pages": [],
+  "online": 2,
+  "pending": {},
+  "errors": []
+}

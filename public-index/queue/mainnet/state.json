@@ -1,0 +1,259 @@
+{
+  "network": "mainnet",
+  "seen": [
+    "8f7b064a0051163b68ed812a07710c1671e4257a7302ced47f094b0d2bc596c8",
+    "5377b4f208064d4642fb9e58787708b4dbeba5a9eaaceee23d83682cc0e08d19",
+    "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408",
+    "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375",
+    "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623",
+    "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5",
+    "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712",
+    "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c",
+    "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed"
+  ],
+  "pending": {},
+  "vaults": {
+    "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408": {
+      "parameters": {
+        "stakingCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "rewardCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "epoch": 1795034885,
+        "interval": 43200,
+        "releases": 6,
+        "cap": "2000"
+      },
+      "identity": {
+        "vault": "984f9e9cd1e36d709caaec713d11d865939d2ed5271777c8412d62233bf24880",
+        "queue": "cf67f91815c82006f1bf163e576aaf01951d8c0eee5e9b6173bf773fb6522838"
+      },
+      "anchor": {
+        "genesis": "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408",
+        "creator": "0300cefee78658e2b8aea44665196e68435079af534f53f33f24ca65a079bdf337"
+      }
+    },
+    "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375": {
+      "parameters": {
+        "stakingCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "rewardCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "epoch": 1795080819,
+        "interval": 120000,
+        "releases": 5,
+        "cap": "1200"
+      },
+      "identity": {
+        "vault": "b9bb37791017fa2db13f9f5f9cfdf36767f4821a17e45e4b952267905ef14f5b",
+        "queue": "b0cdb761262af94732c40ecfa5911de12b1a462483db07530b45f00d1e2d57f7"
+      },
+      "anchor": {
+        "genesis": "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375",
+        "creator": "0300cefee78658e2b8aea44665196e68435079af534f53f33f24ca65a079bdf337"
+      }
+    },
+    "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623": {
+      "parameters": {
+        "stakingCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "rewardCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "epoch": 1795085697,
+        "interval": 90000,
+        "releases": 10,
+        "cap": "2000"
+      },
+      "identity": {
+        "vault": "8567826c06f6d51a9d621dfd8463896daa9ea7d9f9c53766b196b99785c9e814",
+        "queue": "73590637710a35d6c0fa906ada840a2e4e9c628c68d45a46eebe4710a3cf2c66"
+      },
+      "anchor": {
+        "genesis": "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623",
+        "creator": "0300cefee78658e2b8aea44665196e68435079af534f53f33f24ca65a079bdf337"
+      }
+    },
+    "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5": {
+      "parameters": {
+        "stakingCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "rewardCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "epoch": 1795088936,
+        "interval": 30000,
+        "releases": 2,
+        "cap": "1200"
+      },
+      "identity": {
+        "vault": "6296f05bef24d251ad6ee8b82d02f127046147e1b49108c92475be6c8f4db686",
+        "queue": "5c6de95314d24570af2f4cba2ba74af58690e0498f43d231c4e57449e16df0c2"
+      },
+      "anchor": {
+        "genesis": "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5",
+        "creator": "0300cefee78658e2b8aea44665196e68435079af534f53f33f24ca65a079bdf337"
+      }
+    },
+    "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712": {
+      "parameters": {
+        "stakingCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "rewardCategory": "750743caae9c2bbd57934409f73c0eb2083a79254fcae6e7781b78800b1c4b13",
+        "epoch": 1795113100,
+        "interval": 60000,
+        "releases": 10,
+        "cap": "100"
+      },
+      "identity": {
+        "vault": "7c8095901c48d7514065ca9d715ce74a9af09b0d919fc62fb46cdcf56d85e9ba",
+        "queue": "db4e70112d445ea3945af0a25da850ae7bf2686695798ceb5b3edd48d0272e6d"
+      },
+      "anchor": {
+        "genesis": "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712",
+        "creator": "0300cefee78658e2b8aea44665196e68435079af534f53f33f24ca65a079bdf337"
+      }
+    },
+    "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c": {
+      "parameters": {
+        "stakingCategory": "0000000000000000000000000000000000000000000000000000000000000000",
+        "rewardCategory": "750743caae9c2bbd57934409f73c0eb2083a79254fcae6e7781b78800b1c4b13",
+        "epoch": 1795343524,
+        "interval": 90000,
+        "releases": 6,
+        "cap": "2000"
+      },
+      "identity": {
+        "vault": "6aa06fbfd28288c973cd1ce1b1dbadaad125803bd140c3fbef157e17f36b7f04",
+        "queue": "fde51108c2add16f541d8bafa5ce1ad01375138e451e142bb8d88dd3f809ab3c"
+      },
+      "anchor": {
+        "genesis": "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c",
+        "creator": "0300cefee78658e2b8aea44665196e68435079af534f53f33f24ca65a079bdf337"
+      }
+    },
+    "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed": {
+      "parameters": {
+        "stakingCategory": "242f6ecedb404c743477e35b09733a56cacae34f3109d5cee1cbc1d5630affd7",
+        "rewardCategory": "5932b2fd4915d6a75d3ec53282cd49118149a2176ee67ed68b1111ff0786f7fc",
+        "epoch": 1795291345,
+        "interval": 36000,
+        "releases": 10,
+        "cap": "10000"
+      },
+      "identity": {
+        "vault": "6dda4384acc4d8c457ec76eb2b8f546e73b55ef55f1e144de2186d04c89f3fa2",
+        "queue": "0f960aba02e46c9abddfc1e4077b675bed593916f58b2d36e26702ade459e16f"
+      },
+      "anchor": {
+        "genesis": "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed",
+        "creator": "035fdce2e99df61d2f60f46429ba7bd5aeb80ae397d2b6b995f32a4e16c6eacbdc"
+      }
+    }
+  },
+  "counts": {
+    "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623": {
+      "network": "mainnet",
+      "vaultId": "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623",
+      "waiting": 1,
+      "updatedAt": "2026-12-17T08:19:41.702Z"
+    },
+    "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408": {
+      "network": "mainnet",
+      "vaultId": "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408",
+      "waiting": 0,
+      "updatedAt": "2026-12-17T08:19:41.690Z"
+    },
+    "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375": {
+      "network": "mainnet",
+      "vaultId": "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375",
+      "waiting": 0,
+      "updatedAt": "2026-12-17T08:19:41.853Z"
+    },
+    "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712": {
+      "network": "mainnet",
+      "vaultId": "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712",
+      "waiting": 0,
+      "updatedAt": "2026-12-17T08:19:41.861Z"
+    },
+    "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5": {
+      "network": "mainnet",
+      "vaultId": "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5",
+      "waiting": 0,
+      "updatedAt": "2026-12-17T08:19:41.693Z"
+    },
+    "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c": {
+      "network": "mainnet",
+      "vaultId": "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c",
+      "waiting": 1,
+      "updatedAt": "2026-12-17T08:19:41.858Z"
+    },
+    "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed": {
+      "network": "mainnet",
+      "vaultId": "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed",
+      "waiting": 1,
+      "updatedAt": "2026-12-17T08:19:41.698Z"
+    }
+  },
+  "rewards": {
+    "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408": {
+      "network": "mainnet",
+      "vaultId": "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408",
+      "remaining": "12000",
+      "updatedAt": "2026-12-17T08:19:41.499Z",
+      "schedule": {
+        "available": "12000",
+        "nextRelease": null
+      }
+    },
+    "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375": {
+      "network": "mainnet",
+      "vaultId": "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375",
+      "remaining": "6000",
+      "updatedAt": "2026-12-17T08:19:41.597Z",
+      "schedule": {
+        "available": "6000",
+        "nextRelease": null
+      }
+    },
+    "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623": {
+      "network": "mainnet",
+      "vaultId": "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623",
+      "remaining": "20000",
+      "updatedAt": "2026-12-17T08:19:41.513Z",
+      "schedule": {
+        "available": "20000",
+        "nextRelease": null
+      }
+    },
+    "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5": {
+      "network": "mainnet",
+      "vaultId": "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5",
+      "remaining": "0",
+      "updatedAt": "2026-12-17T08:19:41.516Z",
+      "schedule": {
+        "available": "0",
+        "nextRelease": null
+      }
+    },
+    "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712": {
+      "network": "mainnet",
+      "vaultId": "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712",
+      "remaining": "1000",
+      "updatedAt": "2026-12-17T08:19:41.605Z",
+      "schedule": {
+        "available": "1000",
+        "nextRelease": null
+      }
+    },
+    "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c": {
+      "network": "mainnet",
+      "vaultId": "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c",
+      "remaining": "12000",
+      "updatedAt": "2026-12-17T08:19:41.608Z",
+      "schedule": {
+        "available": "12000",
+        "nextRelease": null
+      }
+    },
+    "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed": {
+      "network": "mainnet",
+      "vaultId": "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed",
+      "remaining": "100000",
+      "updatedAt": "2026-12-17T08:19:41.506Z",
+      "schedule": {
+        "available": "100000",
+        "nextRelease": null
+      }
+    }
+  }
+}
