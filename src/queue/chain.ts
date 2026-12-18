@@ -5,7 +5,7 @@ import {verifiedProviders} from '../verified-providers.js';
 import {walletPeers,verifyCoins,coinIdentity} from '../electrum-wallet.js';
 import {ancestryVerifier} from '../zero-conf.js';
 import {tickContext} from '../consensus-clock.js';
-import {arena,node,root,gate,allocation,readState,readNode,CARRIER,ZERO,sameLink,type Parameters,type Identity,type Offer,type Context} from './protocol.js';
+import {arena,node,root,gate,allocation,readState,readNode,isVaultToken,queueCategory,CARRIER,ZERO,sameLink,type Parameters,type Identity,type Offer,type Context} from './protocol.js';
 import {authenticateGenesis,snapshot,type Anchor,type Snapshot} from './indexer.js';
 export interface Config {parameters:Parameters;identity:Identity;anchor:Anchor}
 export interface ReportedSnapshot extends Snapshot {config:Config;state:ReturnType<typeof readState>;tip:Header;mtp?:number}
@@ -31,7 +31,7 @@ export class QueueIndexer {
  private queueScripts(c:Context){return [arena(c),node(c),root(c)].map(contract=>contract.lockingBytecode);}
  private async queueRows(p:ElectrumCore,scripts=this.queueScripts(this.context(p))){
   const groups=await boundedMap(scripts,3,script=>p.reportedUtxosForLockingBytecode(script));
-  return groups.flat().filter(u=>u.token?.category===this.config.identity.vault||u.token?.category===this.config.identity.queue);
+  return groups.flat().filter(u=>u.token?.category===this.config.identity.vault||u.token?.category===queueCategory(this.config.identity));
  }
  reportedQueue(){
   const p=this.provider;
@@ -68,11 +68,11 @@ export class QueueIndexer {
  private async headRows(p:ElectrumCore){
   const c=this.context(p);
   const [states,nodes]=await Promise.all([arena(c),node(c)].map(contract=>p.reportedUtxosForLockingBytecode(contract.lockingBytecode)));
-  const vaults=states.filter(u=>u.token?.category===c.identity.vault);
+  const vaults=states.filter(u=>isVaultToken(c.identity,u));
   if(vaults.length!==1)throw Error('Vault uniqueness failure');
   const vault=vaults[0]!,state=readState(c,vault);
   if(state.head.id===ZERO)throw Error('Queue is empty');
-  const candidates=nodes.filter(u=>u.token?.category===c.identity.queue&&u.token.nft?.commitment.slice(0,64)===state.head.id);
+  const candidates=nodes.filter(u=>u.token?.category===queueCategory(c.identity)&&u.token.nft?.commitment.slice(0,64)===state.head.id);
   if(candidates.length!==1)throw Error('Head uniqueness failure');
   const first=candidates[0]!;
   if(!sameLink(state.head,readNode(c,first)))throw Error('Stale head score');
@@ -166,7 +166,7 @@ export class QueueIndexer {
    // transactions or same-block rows differently on different servers.
    for(const {row,tx} of transactions){
     for(const output of tx.vout){
-     if(output.scriptPubKey.hex!==script||output.tokenData?.category!==c.identity.queue)continue;
+     if(output.scriptPubKey.hex!==script||output.tokenData?.category!==queueCategory(c.identity))continue;
      const offer=readNode(c,utxo(tx,output.n));
      if(offer.owner!==owner)continue;
      await ancestry(row.tx_hash,row);
@@ -242,13 +242,13 @@ export class QueueIndexer {
    // Resolving an older journal requires locating the allocation once by ID.
    const tx=await p.transaction(row.tx_hash);transactions.push({tx,row});
    for(const output of tx.vout){
-    if(output.scriptPubKey.hex!==script||output.tokenData?.category!==c.identity.queue||output.tokenData?.nft?.commitment.slice(0,64)!==offerId)continue;
+    if(output.scriptPubKey.hex!==script||output.tokenData?.category!==queueCategory(c.identity)||output.tokenData?.nft?.commitment.slice(0,64)!==offerId)continue;
     await ancestry(row.tx_hash,row);
     const input=utxo(tx,output.n),o=readNode(c,input);outpoints.set(tx.txid+':'+output.n,o.id);
     if(o.owner===owner&&!all.has(o.id))all.set(o.id,{offer:o,created:tx.txid});
    }
   }
-  for(const {tx,row} of transactions){const recreated=new Set(tx.vout.flatMap((o:any)=>o.scriptPubKey.hex===script&&o.tokenData?.category===c.identity.queue?[o.tokenData.nft.commitment.slice(0,64)]:[]));for(const i of tx.vin){const id=outpoints.get(i.txid+':'+i.vout),entry=id?all.get(id):undefined;if(entry&&!recreated.has(id))entry.terminal=await ancestry(row.tx_hash,row);}}
+  for(const {tx,row} of transactions){const recreated=new Set(tx.vout.flatMap((o:any)=>o.scriptPubKey.hex===script&&o.tokenData?.category===queueCategory(c.identity)?[o.tokenData.nft.commitment.slice(0,64)]:[]));for(const i of tx.vin){const id=outpoints.get(i.txid+':'+i.vout),entry=id?all.get(id):undefined;if(entry&&!recreated.has(id))entry.terminal=await ancestry(row.tx_hash,row);}}
   const values=[];
   for(const [id,entry]of all){const t=entry.terminal;let status:'Waiting'|'Baked'|'Finished'|'Cancelled'='Waiting',maturesAt:number|undefined,locked:ReturnType<typeof utxo>|undefined;
    if(t){if(t.vout[2]?.scriptPubKey.hex===allocation(c,entry.offer).lockingBytecode){status='Baked';locked=utxo(t,2);if(t.confirmations>0){const header=await p.header(t.height);await p.verifyHeaderChain(t.height,tip,new Map([[t.height,header.hash]]));maturesAt=await p.medianTime(Math.max(0,t.height-1),header.parent)+entry.offer.duration;}

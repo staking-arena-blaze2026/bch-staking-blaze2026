@@ -14,27 +14,36 @@ const signer=new SignatureTemplate(new Uint8Array(32).fill(81)),owner={publicKey
 const coin=(id:string,vout:number,satoshis:bigint,token?:WalletCoin['utxo']['token']):WalletCoin=>({...owner,utxo:{txid:id.repeat(64).slice(0,64),vout,satoshis,lockingBytecode:binToHex(ownerScript(signer.publicKey)),...(token?{token}:{})}});
 const parameters={stakingCategory:ZERO,rewardCategory:ZERO,epoch:1800000000,interval:600,releases:8,cap:1200n};
 for(const network of ['mainnet','chipnet'] as const){
+ const shared=network==='chipnet';
  const p=new ElectrumProvider({network,allowBroadcast:false});
  test(network+': exact reported balance layout funds complete creation',()=>{
   const cs=[coin('a',0,1200n),coin('a',1,865001n),coin('b',3,1500n)],s=creationSequence(parameters,cs,owner,p,1n);
-  assert.equal(s.quote.transactions,2);assert.equal(s.quote.reserve,'9600');assert.equal(BigInt(s.quote.walletDebit),9600n+2400n+1000n+BigInt(s.quote.totalFee));assert.ok(s.selected.length>=2);
+  assert.equal(s.quote.transactions,shared?1:2);assert.equal(s.quote.reserve,'9600');assert.equal(BigInt(s.quote.walletDebit),9600n+2400n+1000n+BigInt(s.quote.totalFee));assert.ok(s.selected.length>=2);
  });
  test(network+': verified funds with no genesis inputs prepare automatically',()=>{
-  const s=creationSequence(parameters,[coin('a',1,867701n)],owner,p,2n);assert.equal(s.quote.transactions,3);
+  const s=creationSequence(parameters,[coin('a',1,867701n)],owner,p,2n);assert.equal(s.quote.transactions,shared?2:3);
   assert.equal(BigInt(s.quote.totalFee),s.preparations.reduce((n,p)=>n+p.built.fee,0n)+s.created.fee);
   assert.equal(BigInt(s.quote.walletDebit),13000n+BigInt(s.quote.totalFee));
  });
  test(network+': BCH on unrelated tokens can fund token-preserving preparation',()=>{
   const s=creationSequence(parameters,[coin('a',0,1200n),coin('b',0,1500n),coin('c',1,865001n,{category:'dd'.repeat(32),amount:20n})],owner,p,1n);
-  assert.equal(s.quote.transactions,3);assert.ok(s.preparations[0]!.built.raw);assert.equal(s.preparations[0]!.selected.length,3);
+  assert.equal(s.quote.transactions,shared?2:3);assert.ok(s.preparations[0]!.built.raw);assert.equal(s.preparations[0]!.selected.length,3);
+  const preparation=decodeRawTransaction(s.preparations[0]!.built.raw);
+  const returned=preparation.vout.filter(out=>out.tokenData);
+  assert.equal(returned.length,1);
+  const token=returned[0]?.tokenData;
+  assert.ok(token);
+  assert.equal(token.category,'dd'.repeat(32));
+  assert.equal(BigInt(token.amount),20n);
+  assert.equal(preparation.vout[0]!.tokenData,undefined);
  });
  test(network+': sufficient fragmented BCH is consolidated within the input bound',()=>{
   const coins=Array.from({length:20},(_,i)=>coin((i+1).toString(16).padStart(64,'0'),1,1000n));
-  const s=creationSequence(parameters,coins,owner,p,1n);assert.equal(s.quote.transactions,3);assert.ok(s.preparations.every(p=>p.selected.length<=16));assert.ok(s.selected.length<=16);assert.equal(BigInt(s.quote.walletDebit),13000n+BigInt(s.quote.totalFee));
+  const s=creationSequence(parameters,coins,owner,p,1n);assert.equal(s.quote.transactions,shared?2:3);assert.ok(s.preparations.every(p=>p.selected.length<=16));assert.ok(s.selected.length<=16);assert.equal(BigInt(s.quote.walletDebit),13000n+BigInt(s.quote.totalFee));
  });
  test(network+': genuine insufficiency sizes fees and carriers',()=>{
   assert.throws(()=>creationSequence(parameters,[coin('a',0,1200n),coin('b',0,1500n)],owner,p,2n),(e:unknown)=>{
-   assert.ok(e instanceof BchFundingError);assert.equal(e.available,2700n);assert.equal(e.required,13000n+e.fee+546n);assert.ok(e.fee>0n);return true;
+   assert.ok(e instanceof BchFundingError);assert.equal(e.available,2700n);assert.equal(e.required,13000n+e.fee+(shared?0n:546n));assert.ok(e.fee>0n);return true;
   });
  });
  test(network+': the reserve builder rejects a token balance one raw unit short',()=>{
@@ -105,7 +114,8 @@ for(const mode of ['connected','offline'] as const){
   await wallet.confirm(op.id);
   chain.requestLog.length=0;
   await wallet.authorize(op.id);
-  assert.deepEqual(idsRead,new Set([first,second]));
+  assert.deepEqual(idsRead,new Set([first]));
+  assert.ok(!idsRead.has(second),'a second eligible origin no longer needs proof');
   assert.ok(!idsRead.has(unselected),'same-address unselected output received no raw/proof request');
   assert.equal(new Set(chain.requestLog.filter(r=>r.method==='blockchain.transaction.get_merkle').map(r=>r.endpoint)).size,2);
  });
@@ -113,14 +123,14 @@ for(const mode of ['connected','offline'] as const){
 
 test('expanding a fallback quote preserves the inputs reserved for later steps',async()=>{
  const {wallet,fund}=creationFixture(),intent={kind:'create' as const,parameters};
- const origin=fund(15000n,0),selfSend=fund(50000n,1);
+ const continuation=fund(7000n,1),selfSend=fund(10000n,1);
  const nextSigner=new SignatureTemplate(new Uint8Array(32).fill(82));
  const next={publicKey:binToHex(nextSigner.publicKey),path:'receive' as const,index:1};
  const initial=await wallet.prepare(intent,[owner],undefined,undefined,'same-click','preview');
  const expanded=await wallet.prepare(intent,[owner,next],undefined,undefined,'same-click','preview');
  assert.equal(expanded.quote?.approvals,2);
  assert.deepEqual(expanded.quote,initial.quote);
- assert.deepEqual(new Set(expanded.reservations?.map(coin=>coin.txid)),new Set([origin,selfSend]));
+ assert.deepEqual(new Set(expanded.reservations?.map(coin=>coin.txid)),new Set([continuation,selfSend]));
 });
 
 test('another request reserving the offline quote inputs requires fresh funding discovery',async()=>{
@@ -154,13 +164,13 @@ test('a fabricated token reported on an ordinary BCH coin cannot authorize a tok
 
 test('a missing later-step input prevents the first self-send approval',async()=>{
  const {chain,fund,wallet,journal}=creationFixture();
- const future=fund(15000n,0),selfSendInput=fund(50000n,1);
+ const future=fund(7000n,1),selfSendInput=fund(10000n,1);
  const op=await wallet.prepare({kind:'create',parameters},[owner]);
  assert.equal(op.quote?.transactions,2);
  assert.deepEqual(op.sources.map(u=>u.txid),[selfSendInput]);
  assert.ok(op.reservations?.some(u=>u.txid===future));
  await wallet.confirm(op.id);
- // Both providers now report the planned genesis input spent.
+ // Both providers now report the additional creation input spent.
  chain.confirmed.delete(future);
  await assert.rejects(wallet.authorize(op.id),(error:Error&{details?:{code?:string}})=>error.details?.code==='selected-inputs-changed');
  await assert.rejects(wallet.beginSigning(op.id),/Fresh/);

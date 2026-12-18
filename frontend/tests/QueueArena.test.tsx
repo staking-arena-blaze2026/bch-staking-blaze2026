@@ -301,7 +301,7 @@ it('keeps creation status below the form and removes the submission label after 
 
 it('uses token tickers outside the full reward asset identity',async()=>{
  const category='a7'.repeat(32),name='Arena Token',symbol='ARN';
- const tokenConfig={...config,anchor:{...config.anchor,genesis:'ac'.repeat(32)},parameters:{...config.parameters,stakingCategory:category,rewardCategory:category}};
+ const tokenConfig={...config,identity:{vault:config.identity.vault},anchor:{...config.anchor,genesis:'ac'.repeat(32)},parameters:{...config.parameters,stakingCategory:category,rewardCategory:category}};
  const bchVault={...config,anchor:{...config.anchor,genesis:'57'.repeat(32)}};
  vi.mocked(loadQueuePage).mockResolvedValue({network:'chipnet',vaults:[{...tokenConfig,rewardSnapshot:{network:'chipnet',vaultId:tokenConfig.anchor.genesis,remaining:'20000',updatedAt:new Date().toISOString() }},bchVault],pages:[]});
  vi.mocked(queueCall).mockImplementation(async request=>
@@ -316,7 +316,7 @@ it('uses token tickers outside the full reward asset identity',async()=>{
   const detail=await screen.findByRole('region',{name:'Vault details'});
   expect(within(detail).getByText('Reward asset').nextElementSibling).toHaveTextContent(`${name} (${symbol}) [${category}]`);
   expect(within(detail).getByText('Staking asset').nextElementSibling).toHaveTextContent(symbol);
-  expect(within(detail).getByText('Remaining reserve').nextElementSibling).toHaveTextContent('200 '+symbol);
+  expect((await within(detail).findByText('Remaining reserve')).nextElementSibling).toHaveTextContent('200 '+symbol);
   expect(within(detail).getByText('Total reward currently available for claiming').nextElementSibling).toHaveTextContent('200 '+symbol);
   expect(within(screen.getByRole('region',{name:/^Queue$/})).getByText('20 '+symbol)).toBeVisible();
   expect(screen.getByLabelText('Requested reward')).toHaveValue('1');

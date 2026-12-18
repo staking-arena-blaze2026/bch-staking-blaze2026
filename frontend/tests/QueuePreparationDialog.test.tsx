@@ -17,7 +17,7 @@ it('aborts a pending confirmation when the wallet/network authorization changes'
 });
 it('clearly separates legacy resolution from the new vault and discloses its fee',()=>{
  const respond=vi.fn();render(<QueuePreparationDialog request={{respond,quote:{transactions:1,approvals:1,preparationFees:[],creationFee:'0',totalFee:'185',walletDebit:'185',reserve:'0',rewardCategory:'0'.repeat(64),recovery:{operationId:'old-request',transactionId:'aa'.repeat(32),reservedBch:'866201',returnedBch:'864816'}}}}/>);
- expect(screen.getByRole('heading',{name:'Resolve old signed request'})).toBeVisible();expect(screen.getByText(/does not create your new vault/)).toBeVisible();expect(screen.getByText('185 satoshis')).toBeVisible();expect(screen.getByText('864816 satoshis')).toBeVisible();expect(screen.getByText(/Wait for confirmation/)).toBeVisible();
+ expect(screen.getByRole('heading',{name:'Resolve old signed request'})).toBeVisible();expect(screen.getByText(/retry the transaction you were preparing/)).toBeVisible();expect(screen.getByText('185 satoshis')).toBeVisible();expect(screen.getByText('864816 satoshis')).toBeVisible();expect(screen.getByText(/Once this self-send confirms/)).toBeVisible();
  expect(respond).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Resolve with 1 wallet approval'}));expect(respond).toHaveBeenCalledWith(true);
 });
 it('shows previous and updated claim costs including a net credit',()=>{

@@ -46,11 +46,11 @@ for(const network of ['mainnet','chipnet'] as const)for(const scenario of ['comp
  recovery=await wallet.reconcileRecovery(recovery.id);
  if(scenario==='covenant-during-confirmation'){
   assert.equal(recovery.stage,'confirmed');assert.equal(recovery.recoveryResolved,false);assert.match(recovery.error!,/already holds covenant funds/);assert.equal(saved.get('legacy')!.supersededBy,undefined);
-  const separate=await wallet.prepare({kind:'create',parameters},keys);assert.equal(separate.quote!.transactions,2);assert.ok(!separate.reservations!.some(u=>u.txid===parentId&&u.vout===0));assert.ok(!separate.sources.some(u=>u.lockingBytecode===covScript));assert.equal(saved.get('legacy')!.raw,oldRaw);assert.equal(p.broadcasts,1);
+  const separate=await wallet.prepare({kind:'create',parameters},keys);assert.equal(separate.quote!.transactions,network==='chipnet'?1:2);assert.ok(!separate.reservations!.some(u=>u.txid===parentId&&u.vout===0));assert.ok(!separate.sources.some(u=>u.lockingBytecode===covScript));assert.equal(saved.get('legacy')!.raw,oldRaw);assert.equal(p.broadcasts,1);
   console.log(JSON.stringify({network,lateCovenantProtected:true,ordinaryFundsRemainUsable:true,confirmedResolution:true,oldBytesPreserved:true}));return;
  }
  assert.equal(recovery.stage,'confirmed');assert.equal(recovery.recoveryResolved,true);assert.equal(saved.get('legacy')!.supersededBy,recovery.txid);assert.equal(saved.get('legacy')!.stage,'conflict');assert.equal(saved.get('legacy')!.raw,oldRaw);assert.deepEqual(saved.get('legacy')!.history,history);
- const creation=await wallet.prepare({kind:'create',parameters},keys);assert.equal(creation.quote!.transactions,1);assert.equal(creation.quote!.reserve,'9600');assert.equal(BigInt(creation.quote!.walletDebit)+BigInt(recovery.quote!.totalFee),13917n);
+ const creation=await wallet.prepare({kind:'create',parameters},keys);assert.equal(creation.quote!.transactions,1);assert.equal(creation.quote!.reserve,'9600');assert.equal(BigInt(creation.quote!.walletDebit)+BigInt(recovery.quote!.totalFee),network==='chipnet'?13745n:13917n);
  const created=await approve(creation);assert.equal(p.broadcasts,2);assert.equal((await new QueueIndexer(p,created.config!).sync()).state.reserve,9600n);
  // A reorg must restore protection instead of trusting the old resolved flag.
  await rpc('invalidateblock',[await rpc('getbestblockhash')]);await restartWithoutMempool();p.headerCache.clear();await p.refresh();

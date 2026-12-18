@@ -241,3 +241,5 @@ Create Vault reward amounts: CashToken rewards default to one token per release.
 What changed page: the banner links to a styled web transcription of the supplied [Stake Arena Development PDF](https://stakearena.bethechange.global/Stake%20Arena%20Development.pdf). The article preserves the PDF's wording, order, emphasis and link destinations. This is post-baseline presentation work.
 
 Depleted vaults: the marketplace groups vaults with zero reported reward remaining in a separate paginated list. Unavailable balances stay in Known vaults, and new reward observations update which list shows each vault. This is post-baseline presentation work.
+
+Shared-category queue creation on Chipnet. One fungible authority unit identifies the vault while its queue NFTs share the same category. One eligible wallet output-zero coin allows atomic creation, and a single self-send can prepare that output when needed. Ordinary creation change occupies output zero when available. Existing vaults continue to use their deployed covenants and Mainnet retains the historical creation path. See [measurements and verification limits](blaze2026/linked-queue/shared-category.md).

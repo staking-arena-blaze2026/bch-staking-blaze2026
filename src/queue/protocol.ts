@@ -1,32 +1,44 @@
 import {BchFundingError,TokenFundingError} from './funding.js';
 import {Buffer} from '../bytes.js';
-import {Contract,TransactionBuilder,type NetworkProvider,type SpendableUtxo,type SignatureTemplate,type Unlocker} from 'cashscript';
+import {Contract,Network,TransactionBuilder,type NetworkProvider,type SpendableUtxo,type SignatureTemplate,type Unlocker} from 'cashscript';
 import {binToHex,hash160,hexToBin,decodeTransaction,createVirtualMachineBch2026,type Transaction} from '@bitauth/libauth';
 import Arena from '../../artifacts/queue/Global.json' with {type:'json'};
 import Node from '../../artifacts/queue/Node.json' with {type:'json'};
 import Root from '../../artifacts/queue/Root.json' with {type:'json'};
 import AssetGate from '../../artifacts/queue/AssetGate.json' with {type:'json'};
 import Allocation from '../../artifacts/queue/Allocation.json' with {type:'json'};
-import {CARRIER,ZERO,parameters,category,validateScore,identifier,compare,emptyLink,record,score,state,decodeOffer,decodeState,type Identity,type Parameters,type Score,type Offer,type State} from './model.js';
+import LegacyArena from '../../artifacts/queue/legacy/Global.json' with {type:'json'};
+import LegacyNode from '../../artifacts/queue/legacy/Node.json' with {type:'json'};
+import LegacyRoot from '../../artifacts/queue/legacy/Root.json' with {type:'json'};
+import LegacyAssetGate from '../../artifacts/queue/legacy/AssetGate.json' with {type:'json'};
+import {CARRIER,ZERO,parameters,category,validateScore,identifier,compare,emptyLink,record,score,state,decodeOffer,decodeState,queueCategory,vaultUnits,validIdentity,type Identity,type Parameters,type Score,type Offer,type State} from './model.js';
 export * from './model.js';
 export interface Funding {input:SpendableUtxo;unlocker:Unlocker}
 export type Authorization=SignatureTemplate|{publicKey:Uint8Array;authorization:Uint8Array};
 const signature=(owner:Authorization)=>'authorization' in owner?owner.authorization:owner;
 export interface Context {p:Parameters;identity:Identity;provider:NetworkProvider}
-export function arena(c:Context){const {assets,schedule}=parameters(c.p),v=category(c.identity.vault),q=category(c.identity.queue);if(v.equals(q)||[c.p.stakingCategory,c.p.rewardCategory,ZERO].includes(c.identity.vault)||[c.p.stakingCategory,c.p.rewardCategory,ZERO].includes(c.identity.queue))throw Error('Category collision');return new Contract(Arena,[Buffer.concat([v,q,assets]),schedule,hexToBin(node(c).lockingBytecode)],{provider:c.provider,contractType:'p2sh32'});}
-export function node(c:Context){const {assets}=parameters(c.p);return new Contract(Node,[Buffer.concat([category(c.identity.vault),category(c.identity.queue),assets.subarray(0,32),Buffer.from([c.p.rewardCategory===ZERO?1:0])])],{provider:c.provider,contractType:'p2sh32'});}
-export function root(c:Context){return new Contract(Root,[category(c.identity.vault)],{provider:c.provider,contractType:'p2sh32'});}
-export function gate(c:Context,id=ZERO){return new Contract(AssetGate,[category(c.identity.vault),category(c.identity.queue),hexToBin(node(c).lockingBytecode),Buffer.from(id,'hex')],{provider:c.provider,contractType:'p2sh32'});}
+function protocolCategories(c:Context){
+ const {vault,queue}=c.identity;
+ if(!validIdentity(c.identity,c.p))throw Error('Invalid protocol category or category collision');
+ return queue===undefined?[category(vault)]:[category(vault),category(queue)];
+}
+export function arena(c:Context){const {assets,schedule}=parameters(c.p);return new Contract(c.identity.queue===undefined?Arena:LegacyArena,[Buffer.concat([...protocolCategories(c),assets]),schedule,hexToBin(node(c).lockingBytecode)],{provider:c.provider,contractType:'p2sh32'});}
+export function node(c:Context){const {assets}=parameters(c.p);return new Contract(c.identity.queue===undefined?Node:LegacyNode,[Buffer.concat([...protocolCategories(c),assets.subarray(0,32),Buffer.from([c.p.rewardCategory===ZERO?1:0])])],{provider:c.provider,contractType:'p2sh32'});}
+export function root(c:Context){return new Contract(c.identity.queue===undefined?Root:LegacyRoot,[category(c.identity.vault)],{provider:c.provider,contractType:'p2sh32'});}
+export function gate(c:Context,id=ZERO){return new Contract(c.identity.queue===undefined?AssetGate:LegacyAssetGate,[...protocolCategories(c),hexToBin(node(c).lockingBytecode),Buffer.from(id,'hex')],{provider:c.provider,contractType:'p2sh32'});}
 export function allocation(c:Context,o:Offer){return new Contract(Allocation,[Buffer.from(o.owner,'hex'),category(c.p.stakingCategory),o.stake,BigInt(o.duration)],{provider:c.provider,contractType:'p2sh32'});}
 export const ownerScript=(owner:Uint8Array)=>hexToBin('76a914'+binToHex(hash160(owner))+'88ac');
 export function asset(category:string,amount:bigint,base=CARRIER){return category===ZERO?{amount:base+amount}:{amount:base,...(amount?{token:{category,amount}}:{})};}
 export function nft(category:string,commitment:Uint8Array,capability:'mutable'|'minting'){return {category,amount:0n,nft:{capability,commitment:Buffer.from(commitment).toString('hex')}};}
-export function stateOutput(c:Context,s:State){return {to:arena(c).tokenAddress,amount:CARRIER+(c.p.rewardCategory===ZERO?s.reserve:0n),token:nft(c.identity.vault,state(s),'mutable')};}
-export function nodeOutput(c:Context,o:Offer){return {to:node(c).tokenAddress,amount:CARRIER+(c.p.stakingCategory===ZERO?o.stake:0n),token:nft(c.identity.queue,record(o),'minting')};}
+export function stateOutput(c:Context,s:State){return {to:arena(c).tokenAddress,amount:CARRIER+(c.p.rewardCategory===ZERO?s.reserve:0n),token:{...nft(c.identity.vault,state(s),'mutable'),amount:vaultUnits(c.identity)}};}
+export function nodeOutput(c:Context,o:Offer){return {to:node(c).tokenAddress,amount:CARRIER+(c.p.stakingCategory===ZERO?o.stake:0n),token:nft(queueCategory(c.identity),record(o),'minting')};}
 export function source(u:SpendableUtxo){if(!u.lockingBytecode)throw Error('Missing source script');return {valueSatoshis:u.satoshis,lockingBytecode:hexToBin(u.lockingBytecode),...(u.token?{token:{category:hexToBin(u.token.category),amount:u.token.amount,...(u.token.nft?{nft:{capability:u.token.nft.capability,commitment:hexToBin(u.token.nft.commitment)}}:{})}}:{})};}
-export function readNode(c:Context,u:SpendableUtxo){if(u.lockingBytecode!==node(c).lockingBytecode||u.token?.category!==c.identity.queue||u.token.amount!==0n||u.token.nft?.capability!=='minting')throw Error('Unauthenticated node');const o=decodeOffer(hexToBin(u.token.nft.commitment));validateScore(o,c.p);if(o.id===ZERO||u.satoshis!==CARRIER+(c.p.stakingCategory===ZERO?o.stake:0n))throw Error('Incorrect node collateral');return o;}
-export function readState(c:Context,u:SpendableUtxo){if(u.lockingBytecode!==arena(c).lockingBytecode||u.token?.category!==c.identity.vault||u.token.amount!==0n||u.token.nft?.capability!=='mutable')throw Error('Unauthenticated vault');const s=decodeState(hexToBin(u.token.nft.commitment));if(s.reserve>BigInt(c.p.releases)*c.p.cap||u.satoshis!==CARRIER+(c.p.rewardCategory===ZERO?s.reserve:0n))throw Error('Incorrect reserve');return s;}
+export function isVaultToken(i:Identity,u:SpendableUtxo){return u.token?.category===i.vault&&u.token.amount===vaultUnits(i)&&u.token.nft?.capability==='mutable';}
+export function readNode(c:Context,u:SpendableUtxo){if(u.lockingBytecode!==node(c).lockingBytecode||u.token?.category!==queueCategory(c.identity)||u.token.amount!==0n||u.token.nft?.capability!=='minting')throw Error('Unauthenticated node');const o=decodeOffer(hexToBin(u.token.nft.commitment));validateScore(o,c.p);if(o.id===ZERO||u.satoshis!==CARRIER+(c.p.stakingCategory===ZERO?o.stake:0n))throw Error('Incorrect node collateral');return o;}
+export function readState(c:Context,u:SpendableUtxo){if(u.lockingBytecode!==arena(c).lockingBytecode||!isVaultToken(c.identity,u))throw Error('Unauthenticated vault');const s=decodeState(hexToBin(u.token!.nft!.commitment));if(s.reserve>BigInt(c.p.releases)*c.p.cap||u.satoshis!==CARRIER+(c.p.rewardCategory===ZERO?s.reserve:0n))throw Error('Incorrect reserve');return s;}
 const fundingFailures=new WeakMap<TransactionBuilder,BchFundingError>();
+// A 34-byte P2PKH output must carry at least 546 satoshis.
+export const maxCreationFeeSurplus=(rate:bigint)=>545n+34n*rate;
 export function fundingRemainder(builder:TransactionBuilder,available:bigint,required:bigint,fee:bigint,phase='creation',allowZero=true){
  const amount=available-required-fee;
  if(amount<546n&&(amount!==0n||!allowZero)){fundingFailures.set(builder,new BchFundingError(required+fee+546n,available,fee,phase));return 546n;}
@@ -41,26 +53,62 @@ function change(builder:TransactionBuilder,funding:Funding[],category:string,req
 }
 /** Rebuild before approval until the fee equals signed byte count × policy rate.
  * Schnorr signatures have fixed size. The returned signed bytes are immutable. */
-export function priced(make:(fee:bigint)=>TransactionBuilder,sources:SpendableUtxo[],satPerByte=1n){
+export function priced(make:(fee:bigint)=>TransactionBuilder,sources:SpendableUtxo[],satPerByte=1n,maxFeeSurplus=0n){
  if(satPerByte<1n||satPerByte>100n)throw Error('Invalid fee policy');let fee=0n;
- for(let i=0;i<6;i++){const builder=make(fee),next=builder.getTransactionSize()*satPerByte;if(next===fee){const failure=fundingFailures.get(builder);if(failure)throw failure;const raw=builder.build(),tx=decodeTransaction(hexToBin(raw));if(typeof tx==='string')throw Error(tx);const actual=sources.reduce((n,u)=>n+u.satoshis,0n)-tx.outputs.reduce((n,o)=>n+o.valueSatoshis,0n);if(actual!==fee)throw Error('Fee conservation failure');return {builder,raw,fee,bytes:Number(builder.getTransactionSize()),sources};}fee=next;}
+ for(let i=0;i<6;i++){const builder=make(fee),next=builder.getTransactionSize()*satPerByte;if(next===fee){const failure=fundingFailures.get(builder);if(failure)throw failure;const raw=builder.build(),tx=decodeTransaction(hexToBin(raw));if(typeof tx==='string')throw Error(tx);const actual=sources.reduce((n,u)=>n+u.satoshis,0n)-tx.outputs.reduce((n,o)=>n+o.valueSatoshis,0n);if(actual<fee||actual>fee+maxFeeSurplus)throw Error('Fee conservation failure');return {builder,raw,fee:actual,bytes:Number(builder.getTransactionSize()),sources};}fee=next;}
  throw Error('Signed fee did not converge');
 }
 export function verify(plan:{raw:string;sources:SpendableUtxo[]}){const tx=decodeTransaction(hexToBin(plan.raw));if(typeof tx==='string')throw Error(tx);const result=createVirtualMachineBch2026().verify({transaction:tx,sourceOutputs:plan.sources.map(source)});if(result!==true)throw Error(String(result));return tx;}
-/** Both category genesis authorities are ordinary wallet output-zero coins.
- * The immutable origin is authenticated in full by authenticateGenesis(). */
-export function create(p:Parameters,vault:Funding,queue:Funding,funding:Funding[],owner:Authorization,provider:NetworkProvider,rate=1n,listing?:{cost:bigint;add:(b:TransactionBuilder,c:Context)=>void}){
+type Listing={cost:bigint;add:(b:TransactionBuilder,c:Context)=>void};
+function genesisOutputs(builder:TransactionBuilder,c:Context,s:State,listing?:Listing){
+ builder.addOutput(stateOutput(c,s)).addOutput({to:root(c).tokenAddress,amount:CARRIER,token:nft(queueCategory(c.identity),Uint8Array.of(0),'minting')});
+ if(c.p.rewardCategory!==ZERO)builder.addOutput({to:gate(c).tokenAddress,...asset(c.p.rewardCategory,s.reserve)});
+ listing?.add(builder,c);
+}
+/** The two-category builder remains the Mainnet creation path. */
+export function create(p:Parameters,vault:Funding,queue:Funding,funding:Funding[],owner:Authorization,provider:NetworkProvider,rate=1n,listing?:Listing){
  parameters(p);
  if(vault.input.vout!==0||queue.input.vout!==0||vault.input.txid===queue.input.txid||vault.input.token||queue.input.token)throw Error('Atomic creation requires two distinct token-free wallet output-zero UTXOs');
  const c={p,identity:{vault:vault.input.txid,queue:queue.input.txid},provider},s={head:emptyLink(),reserve:BigInt(p.releases)*p.cap};arena(c);
  const all=[vault,queue,...funding],inputs=all.map(f=>f.input);
  if(inputs.length>16||new Set(inputs.map(u=>u.txid+':'+u.vout)).size!==inputs.length)throw Error('Invalid genesis funding');
- const plan=priced(fee=>{const builder=new TransactionBuilder({provider})
- .addOutput(stateOutput(c,s)).addOutput({to:root(c).tokenAddress,amount:CARRIER,token:nft(c.identity.queue,Uint8Array.of(0),'minting')});
- if(p.rewardCategory!==ZERO)builder.addOutput({to:gate(c).tokenAddress,...asset(p.rewardCategory,s.reserve)});
- listing?.add(builder,c);
+ const plan=priced(fee=>{const builder=new TransactionBuilder({provider});
+ genesisOutputs(builder,c,s,listing);
  change(builder,all,p.rewardCategory,s.reserve,owner.publicKey,fee,CARRIER*2n+(p.rewardCategory===ZERO?s.reserve:CARRIER)+(listing?.cost??0n));return builder;},inputs,rate);
  return {...plan,context:c};
+}
+/** Spend one token-free output zero. Reusable BCH change precedes the covenants. */
+export function createShared(p:Parameters,origin:Funding,funding:Funding[],owner:Authorization,provider:NetworkProvider,rate=1n,listing?:Listing){
+ if(provider.network===Network.MAINNET)throw Error('Shared-category creation is disabled on Mainnet');
+ if(origin.input.vout!==0||origin.input.token)throw Error('Creation requires a token-free wallet output-zero UTXO');
+ const c={p,identity:{vault:origin.input.txid},provider},s={head:emptyLink(),reserve:BigInt(p.releases)*p.cap};arena(c);
+ const all=[origin,...funding],inputs=all.map(f=>f.input);
+ if(inputs.length>16||new Set(inputs.map(u=>u.txid+':'+u.vout)).size!==inputs.length)throw Error('Invalid genesis funding');
+ const bch=inputs.reduce((n,u)=>n+u.satoshis,0n),to=ownerScript(owner.publicKey);
+ let tokens=0n;
+ for(const u of inputs)if(u.token){
+  if(u.token.nft||p.rewardCategory===ZERO||u.token.category!==p.rewardCategory)throw Error('Unrelated funding token or NFT');
+  tokens+=u.token.amount;
+ }
+ const remainder=p.rewardCategory===ZERO?0n:tokens-s.reserve;
+ if(remainder<0n)throw new TokenFundingError(p.rewardCategory,s.reserve,tokens);
+ const required=2n*CARRIER+(p.rewardCategory===ZERO?s.reserve:CARRIER)+(listing?.cost??0n)+(remainder>0n?CARRIER:0n);
+ const make=(withChange:boolean)=> (fee:bigint)=>{
+  const builder=new TransactionBuilder({provider});
+  for(const f of all)builder.addInput(f.input,f.unlocker);
+  if(withChange)builder.addOutput({to,amount:fundingRemainder(builder,bch,required,fee,'creation',false)});
+  else if(bch<required+fee)fundingFailures.set(builder,new BchFundingError(required+fee,bch,fee,'creation'));
+  genesisOutputs(builder,c,s,listing);
+  if(remainder>0n)builder.addOutput({to,...asset(p.rewardCategory,remainder)});
+  return builder;
+ };
+ try{return {...priced(make(true),inputs,rate),context:c};}
+ catch(error){
+  if(!(error instanceof BchFundingError))throw error;
+  // With no standard change output, only its serialized cost and a
+  // sub-dust remainder may be folded into the quoted miner fee.
+  return {...priced(make(false),inputs,rate,maxCreationFeeSurplus(rate)),context:c};
+ }
 }
 export function insert(c:Context,controller:SpendableUtxo,authority:SpendableUtxo|undefined,terms:Score,owner:Authorization,funding:Funding[],rate=1n){
  validateScore(terms,c.p);if(!funding.length)throw Error('Missing offer funding');const head=!!authority,a=head?arena(c):node(c),s=head?readState(c,controller):undefined,pred=head?undefined:readNode(c,controller),old=s?.head??pred!.next;
@@ -76,7 +124,7 @@ export function insert(c:Context,controller:SpendableUtxo,authority:SpendableUtx
  return {...plan,offer:o};
 }
 export function remove(c:Context,controller:SpendableUtxo,removed:SpendableUtxo,action:1|2|3,payer:Funding|Funding[],owner?:Authorization,escrow?:SpendableUtxo,reserve?:SpendableUtxo,locktime=0,rate=1n){
- const o=readNode(c,removed),head=controller.token?.category===c.identity.vault,s=head?readState(c,controller):undefined,pred=head?undefined:readNode(c,controller);
+ const o=readNode(c,removed),head=isVaultToken(c.identity,controller),s=head?readState(c,controller):undefined,pred=head?undefined:readNode(c,controller);
  if((s?.head??pred!.next).id!==o.id)throw Error('Node is not the authenticated successor');if(action!==1&&!head)throw Error('Claims require the true head');if(action===1&&(!owner||binToHex(owner.publicKey)!==o.owner))throw Error('Cancellation requires owner');
  const payers=Array.isArray(payer)?payer:[payer];if(!payers.length||payers.length>16||payers.some(p=>p.input.token))throw Error('One to sixteen BCH fee inputs required');
  const a=head?arena(c):node(c),inputs=[controller,removed];if(c.p.stakingCategory!==ZERO){if(!escrow)throw Error('Missing offer escrow');inputs.push(escrow);}if(action===2&&c.p.rewardCategory!==ZERO){if(!reserve)throw Error('Missing reserve');inputs.push(reserve);}inputs.push(...payers.map(p=>p.input));

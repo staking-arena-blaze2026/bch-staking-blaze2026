@@ -3,7 +3,7 @@ import type {ElectrumCore} from '../electrum-core.js';
 import {v3Network,type V3Network} from '../v3/network.js';
 import type {Config} from './chain.js';
 import {snapshot} from './indexer.js';
-import {arena,node,readState,root} from './protocol.js';
+import {arena,node,readState,root,isVaultToken,queueCategory} from './protocol.js';
 import {queueRewardSchedule} from './reward-schedule.js';
 
 export interface OfferCount {network:V3Network;vaultId:string;waiting:number;updatedAt:string}
@@ -46,7 +46,7 @@ export async function readQueueCatalog(
    const vaultId=config.anchor.genesis,c={p:config.parameters,identity:config.identity,provider:p};
    try{
     const rows=await p.reportedUtxosForLockingBytecode(arena(c).lockingBytecode);
-    const vaults=rows.filter(u=>u.token?.category===c.identity.vault);
+    const vaults=rows.filter(u=>isVaultToken(c.identity,u));
     if(vaults.length!==1)throw Error('Vault uniqueness failure');
     const {reserve}=readState(c,vaults[0]!);
     const updatedAt=new Date().toISOString();
@@ -63,7 +63,7 @@ export async function readQueueCatalog(
    const counts=await boundedMap(batch,4,async ({vaultId,c,vault})=>{
     try {
      const lists=await boundedMap([node(c),root(c)],2,contract=>p.reportedUtxosForLockingBytecode(contract.lockingBytecode));
-     const rows=lists.flat().filter(u=>u.token?.category===c.identity.queue||u.token?.category===c.identity.vault);
+     const rows=lists.flat().filter(u=>u.token?.category===queueCategory(c.identity)||u.token?.category===c.identity.vault);
      return {vaultId,count:{network,vaultId,waiting:snapshot(c,[vault,...rows]).ordered.length,updatedAt:new Date().toISOString()}};
     }catch{return {vaultId};}
    });

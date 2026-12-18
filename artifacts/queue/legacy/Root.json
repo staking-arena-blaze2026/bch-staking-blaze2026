@@ -1,0 +1,42 @@
+{
+  "contractName": "Root",
+  "constructorInputs": [
+    {
+      "name": "vault",
+      "type": "bytes32"
+    }
+  ],
+  "abi": [
+    {
+      "name": "initialize",
+      "inputs": []
+    }
+  ],
+  "bytecode": "OP_INPUTINDEX OP_1 OP_NUMEQUALVERIFY OP_0 OP_UTXOTOKENCATEGORY OP_SWAP OP_1 OP_CAT OP_EQUAL",
+  "source": "pragma cashscript ^0.14.0;\n// Only the canonical, unique vault NFT can authorize this dormant root.\n// Its Global transition validates the root and recreates it exactly. Every\n// non-insertion Global path requires a node at input1, excluding this root.\ncontract Root(bytes32 vault) {\n    function initialize() {\n        require(this.activeInputIndex == 1);\n        require(tx.inputs[0].tokenCategory == vault + 0x01);\n    }\n}\n",
+  "fingerprint": "531855863533dc06ed79df89687f48da14f2b7262a1b3e4c5083ba10c24fd3e9",
+  "debug": {
+    "bytecode": "c0519d00ce7c517e87",
+    "sourceMap": "7:16:7:37;:41::42;:8::44:1;8:26:8:27:0;:16::42:1;:46::51:0;:54::58;:46:::1;:8::60",
+    "logs": [],
+    "requires": [
+      {
+        "ip": 3,
+        "line": 7
+      },
+      {
+        "ip": 10,
+        "line": 8
+      }
+    ]
+  },
+  "compiler": {
+    "name": "cashc",
+    "version": "0.14.0",
+    "options": {
+      "enforceFunctionParameterTypes": true,
+      "enforceLocktimeGuard": true
+    }
+  },
+  "updatedAt": "2026-11-18T03:15:45.964Z"
+}

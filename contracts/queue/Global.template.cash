@@ -1,30 +1,29 @@
 pragma cashscript ^0.14.0;
-// config: vault category, queue category, staking category, reward category.
+// config: protocol category, staking category, reward category.
 // schedule: epoch, release interval, release count, cap (4-byte signed-positive).
 // State 48: head id+score (44), remaining reward (4).
 // Node 121: id(32), owner(33), S/T/R(12), successor id+score(44).
 // Root: 0x00. Every node and root has minting capability; state is mutable only.
-contract Global(bytes128 config, bytes16 schedule, bytes35 nodeScript) {
+contract Global(bytes96 config, bytes16 schedule, bytes35 nodeScript) {
     // action: 0 insert highest, 1 owner cancellation, 2 claim, 3 return unfundable head.
     function transition(int action, bytes offer, sig authorization) {
         require(this.activeInputIndex == 0 && tx.version == 2);
-        bytes32 vault = unsafe_bytes32(config.slice(0,32));
-        bytes32 queue = unsafe_bytes32(config.slice(32,64));
-        bytes32 stake = unsafe_bytes32(config.slice(64,96));
-        bytes32 reward = unsafe_bytes32(config.slice(96,128));
+        bytes32 protocol = unsafe_bytes32(config.slice(0,32));
+        bytes32 stake = unsafe_bytes32(config.slice(32,64));
+        bytes32 reward = unsafe_bytes32(config.slice(64,96));
         bytes32 zero = 0x0000000000000000000000000000000000000000000000000000000000000000;
         bytes mine = tx.inputs[0].nftCommitment;
         bytes link = 0x;
         int reserve = 0;
         require(mine.length == 48);
-        require(tx.inputs[0].tokenCategory == vault + 0x01);
+        require(tx.inputs[0].tokenCategory == protocol + 0x01);
         reserve = int(mine.slice(44,48));
         link = mine.slice(0,44);
         if (reward == zero) { require(tx.inputs[0].value == 1200 + reserve); }
         else { require(tx.inputs[0].value == 1200); }
-        require(tx.inputs[0].tokenAmount == 0);
+        require(tx.inputs[0].tokenAmount == 1);
         require(tx.outputs[0].lockingBytecode == tx.inputs[0].lockingBytecode);
-        require(tx.outputs[0].tokenCategory == tx.inputs[0].tokenCategory && tx.outputs[0].tokenAmount == 0);
+        require(tx.outputs[0].tokenCategory == tx.inputs[0].tokenCategory && tx.outputs[0].tokenAmount == 1);
         bytes nextLink = link;
         int nextValue = tx.inputs[0].value;
         int changeIndex = 0;
@@ -46,9 +45,9 @@ contract Global(bytes128 config, bytes16 schedule, bytes35 nodeScript) {
             int fundingIndex = 2;
             int nodeIndex = 2;
             require(tx.inputs.length >= fundingIndex + 1 && tx.inputs.length <= fundingIndex + 16);
-            require(tx.inputs[1].tokenCategory == queue + 0x02 && tx.inputs[1].tokenAmount == 0);
+            require(tx.inputs[1].tokenCategory == protocol + 0x02 && tx.inputs[1].tokenAmount == 0);
             if (link.slice(0,32) == zero) {
-                require(tx.inputs[1].lockingBytecode == new LockingBytecodeP2SH32(hash256(0x20 + vault + 0x__ROOT_BODY__)));
+                require(tx.inputs[1].lockingBytecode == new LockingBytecodeP2SH32(hash256(0x20 + protocol + 0x__ROOT_BODY__)));
                 require(link == zero + 0x000000000000000000000000);
                 require(tx.inputs[1].nftCommitment == 0x00 && tx.inputs[1].value == 1200);
             } else {
@@ -61,7 +60,7 @@ contract Global(bytes128 config, bytes16 schedule, bytes35 nodeScript) {
                 require(tx.inputs[1].value == collateral);
             }
             require(tx.outputs[1].lockingBytecode == tx.inputs[1].lockingBytecode);
-            require(tx.outputs[1].tokenCategory == queue + 0x02 && tx.outputs[1].tokenAmount == 0);
+            require(tx.outputs[1].tokenCategory == protocol + 0x02 && tx.outputs[1].tokenAmount == 0);
             require(tx.outputs[1].nftCommitment == tx.inputs[1].nftCommitment && tx.outputs[1].value == tx.inputs[1].value);
             bytes32 id = hash256(tx.inputs[fundingIndex].outpointTransactionHash + toPaddedBytes(tx.inputs[fundingIndex].outpointIndex,4));
             require(id != zero);
@@ -69,7 +68,7 @@ contract Global(bytes128 config, bytes16 schedule, bytes35 nodeScript) {
             bytes successor = link;
             // Ordinary insertion points at the old successor; highest points at old head.
             require(tx.outputs[nodeIndex].lockingBytecode == nodeScript);
-            require(tx.outputs[nodeIndex].tokenCategory == queue + 0x02 && tx.outputs[nodeIndex].tokenAmount == 0);
+            require(tx.outputs[nodeIndex].tokenCategory == protocol + 0x02 && tx.outputs[nodeIndex].tokenAmount == 0);
             require(tx.outputs[nodeIndex].nftCommitment == id + offer + successor);
             int collateral = 1200;
             if (stake == zero) { collateral = collateral + s; }
@@ -77,7 +76,7 @@ contract Global(bytes128 config, bytes16 schedule, bytes35 nodeScript) {
             nextLink = id + score;
             changeIndex = nodeIndex + 1;
             if (stake != zero) {
-                bytes gate = 0x20 + id + 0x23 + nodeScript + 0x20 + queue + 0x20 + vault + 0x__ASSETGATE_BODY__;
+                bytes gate = 0x20 + id + 0x23 + nodeScript + 0x20 + protocol + 0x__ASSETGATE_BODY__;
                 require(tx.outputs[changeIndex].lockingBytecode == new LockingBytecodeP2SH32(hash256(gate)));
                 require(tx.outputs[changeIndex].tokenCategory == stake && tx.outputs[changeIndex].tokenAmount == s);
                 require(tx.outputs[changeIndex].nftCommitment == 0x && tx.outputs[changeIndex].value == 1200);
@@ -106,7 +105,7 @@ contract Global(bytes128 config, bytes16 schedule, bytes35 nodeScript) {
             require(action >= 1 && action <= 3);
             require(offer == 0x);
             require(tx.inputs[1].lockingBytecode == nodeScript);
-            require(tx.inputs[1].tokenCategory == queue + 0x02 && tx.inputs[1].tokenAmount == 0);
+            require(tx.inputs[1].tokenCategory == protocol + 0x02 && tx.inputs[1].tokenAmount == 0);
             bytes gone = tx.inputs[1].nftCommitment;
             require(gone.length == 121);
             require(gone.slice(0,32) + gone.slice(65,77) == link);
@@ -118,7 +117,7 @@ contract Global(bytes128 config, bytes16 schedule, bytes35 nodeScript) {
             int fundingIndex = 2;
             if (stake == zero) { collateral = collateral + s; }
             else {
-                bytes gate = 0x20 + gone.slice(0,32) + 0x23 + nodeScript + 0x20 + queue + 0x20 + vault + 0x__ASSETGATE_BODY__;
+                bytes gate = 0x20 + gone.slice(0,32) + 0x23 + nodeScript + 0x20 + protocol + 0x__ASSETGATE_BODY__;
                 require(tx.inputs[2].lockingBytecode == new LockingBytecodeP2SH32(hash256(gate)));
                 require(tx.inputs[2].tokenCategory == stake && tx.inputs[2].tokenAmount == s);
                 require(tx.inputs[2].value == 1200 && tx.inputs[2].nftCommitment == 0x);
@@ -152,7 +151,7 @@ contract Global(bytes128 config, bytes16 schedule, bytes35 nodeScript) {
                     nextValue = nextValue - r;
                 } else {
                     require(tx.outputs[1].value == 1200 && tx.outputs[1].tokenCategory == reward && tx.outputs[1].tokenAmount == r);
-                    bytes gate = 0x20 + zero + 0x23 + nodeScript + 0x20 + queue + 0x20 + vault + 0x__ASSETGATE_BODY__;
+                    bytes gate = 0x20 + zero + 0x23 + nodeScript + 0x20 + protocol + 0x__ASSETGATE_BODY__;
                     require(tx.inputs[fundingIndex].lockingBytecode == new LockingBytecodeP2SH32(hash256(gate)));
                     require(tx.inputs[fundingIndex].value == 1200 && tx.inputs[fundingIndex].nftCommitment == 0x);
                     require(tx.inputs[fundingIndex].tokenCategory == reward && tx.inputs[fundingIndex].tokenAmount == reserve + r);

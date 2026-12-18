@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {MockNetworkProvider,Network,SignatureTemplate,type SpendableUtxo} from 'cashscript';
+import {MockNetworkProvider,Network,SignatureTemplate,TransactionBuilder,type SpendableUtxo} from 'cashscript';
 import {binToHex,hexToBin,hashTransaction,encodeTransaction,type Transaction} from '@bitauth/libauth';
-import {create,insert,remove,withdraw,arena,node,gate,ownerScript,verify,ZERO,decodeOffer,readState,rewardStatus,type Parameters,type Funding,type Context} from '../src/queue/protocol.js';
+import {create,createShared,root as rootContract,CARRIER,insert,remove,withdraw,arena,node,gate,ownerScript,verify,ZERO,decodeOffer,readState,rewardStatus,type Parameters,type Funding,type Context} from '../src/queue/protocol.js';
 import {snapshot,insertionPoint,cancellationPoint,authenticateGenesis} from '../src/queue/indexer.js';
 import {acceptSigned,submit,refreshCancellation,type Operation} from '../src/queue/recovery.js';
 const provider=new MockNetworkProvider();provider.network=Network.REGTEST;
@@ -142,4 +142,58 @@ test('atomic genesis rejects ineligible, duplicate or shared-category inputs',()
  assert.throws(()=>create(p,a,a,[],alice,provider),/distinct/);
  assert.throws(()=>create(p,a,b,[a],alice,provider),/funding/);
  assert.throws(()=>arena({p,identity:{vault:a.input.txid,queue:a.input.txid},provider}),/collision/);
+});
+
+test('shared genesis validates exact fungible supply, placement and reusable change',()=>{
+ const seed=coin(),creation=createShared(p,seed,[],alice,provider);
+ const auth=(raw:string)=>authenticateGenesis(creation.context,{genesis:hashTransaction(hexToBin(raw)),creator:binToHex(alice.publicKey)},raw,creation.sources);
+ auth(creation.raw);
+ const [change,vault,root]=outputs(creation);
+ assert.equal(change!.token,undefined);
+ assert.equal(vault!.token!.amount,1n);
+ assert.equal(root!.token!.amount,0n);
+ assert.equal(vault!.token!.category,root!.token!.category);
+ const next=createShared(p,{input:change!,unlocker:alice.unlockP2PKH()},[],alice,provider);
+ assert.equal(next.context.identity.vault,change!.txid);
+ assert.notEqual(next.context.identity.vault,creation.context.identity.vault);
+ assert.throws(()=>createShared({...p,stakingCategory:seed.input.txid},seed,[],alice,provider),/collision/);
+ const mainnet=new MockNetworkProvider();mainnet.network=Network.MAINNET;
+ assert.throws(()=>createShared(p,seed,[],alice,mainnet),/disabled on Mainnet/);
+ // These malformed origins are all valid CashTokens transactions at consensus.
+ for(const amounts of [[0n,0n],[2n,0n],[0n,1n],[1n,1n]]){
+  const saved=structuredClone(creation.builder.outputs);
+  creation.builder.outputs[0]!.amount-=1000n;
+  creation.builder.outputs[1]!.token!.amount=amounts[0]!;
+  creation.builder.outputs[2]!.token!.amount=amounts[1]!;
+  const raw=creation.builder.build();
+  verify({raw,sources:creation.sources});assert.throws(()=>auth(raw));
+  creation.builder.outputs=saved;
+ }
+ const saved=structuredClone(creation.builder.outputs);
+ creation.builder.outputs[0]!.amount-=1000n;
+ creation.builder.outputs[0]!.token={category:seed.input.txid,amount:1n};
+ const extra=creation.builder.build();
+ verify({raw:extra,sources:creation.sources});assert.throws(()=>auth(extra));
+ creation.builder.outputs=saved;
+ const tight=coin(2n*CARRIER+p.cap*BigInt(p.releases)+BigInt(creation.bytes)+100n);
+ const noChange=createShared(p,tight,[],alice,provider);
+ assert.equal(outputs(noChange).length,2);
+ assert.ok(noChange.fee>BigInt(noChange.bytes));
+ authenticateGenesis(noChange.context,{genesis:hashTransaction(hexToBin(noChange.raw)),creator:binToHex(alice.publicKey)},noChange.raw,noChange.sources);
+});
+
+test('shared root and node reject a mutable NFT without the vault authority unit',()=>{
+ const creation=createShared(p,coin(),[],alice,provider),c=creation.context;
+ const [,vault,root]=outputs(creation);
+ const counterfeit={...vault!,lockingBytecode:binToHex(ownerScript(alice.publicKey)),token:{...vault!.token!,amount:0n}};
+ assert.throws(()=>readState(c,{...vault!,token:counterfeit.token}),/Unauthenticated vault/);
+ const registration=insert(c,vault!,root!,{stake:10000n,duration:512,reward:2000n},alice,[coin()]);
+ const [,,head]=outputs(registration);
+ for(const [authority,unlocker] of [[root!,rootContract(c).unlock.initialize()],[head!,node(c).unlock.authorize()]] as const){
+  const raw=new TransactionBuilder({provider})
+   .addInput(counterfeit,alice.unlockP2PKH()).addInput(authority,unlocker)
+   .addOutput({to:ownerScript(alice.publicKey),amount:counterfeit.satoshis+authority.satoshis-2500n})
+   .build();
+  assert.throws(()=>verify({raw,sources:[counterfeit,authority]}),/evaluating input index 1/i);
+ }
 });

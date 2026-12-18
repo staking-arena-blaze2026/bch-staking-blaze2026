@@ -3,7 +3,7 @@ import {minimumReward,MAX_RELEASE} from '../../src/queue/model';
 import {errorMessage} from '../../src/queue/funding';
 import {confirmPreparation,QueuePreparationDialog,type PreparationConfirmation} from './QueuePreparationDialog';
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
-import {parameters,ZERO,rewardStatus,validateScore,type Offer,type Parameters,type Score} from '../../src/queue/model';
+import {parameters,ZERO,validIdentity,rewardStatus,validateScore,type Offer,type Parameters,type Score} from '../../src/queue/model';
 import type {Config,QueueIndexer} from '../../src/queue/chain';
 import type {Operation,Intent} from '../../src/queue/wallet';
 import {minimumMinutes,STAKING_UNIT_SECONDS,formatDuration} from '../../src/v3/time-policy';
@@ -36,7 +36,7 @@ const storage=queueConfigStorage(activeNetwork);
 export function parseQueueConfig(value:unknown):Config{
  const c=typeof value==='string'?JSON.parse(value):structuredClone(value);if(!c?.parameters||!c?.identity||!c?.anchor)throw Error('Invalid vault configuration');
  c.parameters.cap=BigInt(c.parameters.cap);parameters(c.parameters);delete c.offerCount;delete c.rewardSnapshot;
- if(![c.identity.vault,c.identity.queue,c.anchor.genesis].every(s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s))||c.identity.vault===c.identity.queue||![c.identity.vault,c.identity.queue].every(s=>s!==ZERO&&![c.parameters.stakingCategory,c.parameters.rewardCategory].includes(s))||!/^(02|03)[a-f0-9]{64}$/.test(c.anchor.creator))throw Error('Invalid vault identity');return c;
+ if(!validIdentity(c.identity,c.parameters)||typeof c.anchor.genesis!=='string'||!(/^[a-f0-9]{64}$/.test(c.anchor.genesis))||!/^(02|03)[a-f0-9]{64}$/.test(c.anchor.creator))throw Error('Invalid vault identity');return c;
 }
 function saved(){try{return JSON.parse(localStorage.getItem(storage)??'[]').flatMap((v:unknown)=>{try{return [parseQueueConfig(v)];}catch{return [];}});}catch{return [];} }
 const id=(c:Config)=>c.anchor.genesis;

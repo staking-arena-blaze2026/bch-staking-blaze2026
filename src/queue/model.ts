@@ -3,7 +3,13 @@ import {hash256,hexToBin} from '@bitauth/libauth';
 export const ZERO='00'.repeat(32), CARRIER=1200n;
 export const MAX_RELEASE=1000000n,MAX_STAKE=1000000n,MAX_REQUEST=1000000000n;
 export interface Parameters {stakingCategory:string;rewardCategory:string;epoch:number;interval:number;releases:number;cap:bigint}
-export interface Identity {vault:string;queue:string}
+/** Older vaults record a distinct queue category. Shared vaults omit it. */
+export interface Identity {vault:string;queue?:string}
+export const queueCategory=(i:Identity)=>i.queue===undefined?i.vault:i.queue;
+export const vaultUnits=(i:Identity)=>i.queue===undefined?1n:0n;
+export function validIdentity(i:Identity,p:Parameters){
+ return i.queue!==i.vault&&[i.vault,queueCategory(i)].every(c=>typeof c==='string'&&/^[a-f0-9]{64}$/.test(c)&&![ZERO,p.stakingCategory,p.rewardCategory].includes(c));
+}
 export interface Score {stake:bigint;duration:number;reward:bigint}
 export interface Link extends Score {id:string}
 export interface Offer extends Link {owner:string;next:Link}

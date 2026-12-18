@@ -5,8 +5,8 @@ import {discoveryScript} from '../v3/discovery.js';
 import {v3Network,type V3Network} from '../v3/network.js';
 import type {Config} from './chain.js';
 import {readQueueCatalog,type CatalogReward,type OfferCount} from './catalog.js';
-import {announcementIn,type Announcement} from './discovery.js';
-import {authenticateGenesis} from './indexer.js';
+import {announcedIdentity,announcementIn,type Announcement} from './discovery.js';
+import {authenticateGenesis,genesisStateIndex} from './indexer.js';
 import {ZERO} from './model.js';
 
 export interface QueueIndexState {
@@ -48,12 +48,12 @@ export interface QueueCandidate {
 }
 
 async function authenticateAnnouncement(p:ElectrumCore,tx:Decoded,a:Announcement) {
- const marker=a.parameters.rewardCategory===ZERO?2:3;
+ const marker=genesisStateIndex(a.queue,!!tx.vout[0]?.tokenData)+(a.parameters.rewardCategory===ZERO?2:3);
  if(tx.vout[marker]?.scriptPubKey.hex!==discoveryScript(v3Network(p)))throw Error('Missing public discovery marker');
- if(tx.vin.length<2||tx.vin.length>16)throw Error('Noncanonical genesis inputs');
+ if(tx.vin.length<(a.queue===undefined?1:2)||tx.vin.length>16)throw Error('Noncanonical genesis inputs');
  const parents:Decoded[]=await Promise.all(tx.vin.map(input=>p.transaction(input.txid)));
  const sources=tx.vin.map((input,i)=>utxo(parents[i],input.vout));
- const config:Config={parameters:a.parameters,identity:{vault:tx.vin[0]!.txid,queue:a.queue},anchor:{genesis:tx.txid,creator:a.creator}};
+ const config:Config={parameters:a.parameters,identity:announcedIdentity(tx.vin[0]!.txid,a),anchor:{genesis:tx.txid,creator:a.creator}};
  authenticateGenesis({p:a.parameters,identity:config.identity,provider:p},config.anchor,tx.hex,sources);
  return {config,parents};
 }

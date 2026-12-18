@@ -7,7 +7,7 @@ import {BrowserElectrumProvider} from '../src/electrum-wss.js';
 import {readQueueCatalog} from '../src/queue/catalog.js';
 import {addAnnouncement,payload} from '../src/queue/discovery.js';
 import {emptyQueueIndex,refreshQueueCatalog,scanQueueIndex,scanQueueMempool,type QueueCandidate,type QueueIndexState} from '../src/queue/public-index.js';
-import {create,insert,ownerScript,ZERO} from '../src/queue/protocol.js';
+import {create,createShared,insert,ownerScript,ZERO} from '../src/queue/protocol.js';
 import {utxo} from '../src/arena-core.js';
 import {DISCOVERY_CARRIER,discoveryScript} from '../src/v3/discovery.js';
 
@@ -19,15 +19,16 @@ for(const network of ['mainnet','chipnet'] as const)test(`${network} queue disco
  const origin=(byte:string):SpendableUtxo=>({txid:byte.repeat(32),vout:0,lockingBytecode,satoshis:50000n});
  const vault=origin('12'),queue=origin('34');
  const parameters={stakingCategory:ZERO,rewardCategory:ZERO,cap:2000n,epoch:1795000000,interval:600,releases:6};
- const a={parameters,creator,queue:queue.txid};
+ const shared=network==='chipnet';
+ const a={parameters,creator,...(shared?{}:{queue:queue.txid})};
  const fund=(input:SpendableUtxo)=>({input,unlocker:key.unlockP2PKH()});
- const build=(malformed=false,p=parameters)=>create(p,fund(vault),fund(queue),[],key,provider,1n,{
-  cost:DISCOVERY_CARRIER,add:b=>{
+ const build=(malformed=false,p=parameters)=>{const listing={
+  cost:DISCOVERY_CARRIER,add:(b:import('cashscript').TransactionBuilder)=>{
    if(!malformed)addAnnouncement(b,provider,{...a,parameters:p});
    else b.addOutput({to:hexToBin(discoveryScript(network)),amount:DISCOVERY_CARRIER})
     .addOutput({to:Uint8Array.of(0x6a,...encodeDataPush(payload(a).subarray(0,-1))),amount:0n});
   },
- });
+ };return shared?createShared(p,fund(vault),[],key,provider,1n,listing):create(p,fund(vault),fund(queue),[],key,provider,1n,listing);};
  const genesis=decodeRawTransaction(build().raw),malformed=decodeRawTransaction(build(true).raw);
  const conflict=decodeRawTransaction(build(false,{...parameters,releases:7}).raw);
  const invalidTx=decodeTransaction(hexToBin(genesis.hex));
@@ -103,11 +104,11 @@ for(const network of ['mainnet','chipnet'] as const)test(`${network} queue disco
  // An interrupted run can leave the previous durable checkpoint in place.
  state=retained;
  await scanQueueIndex(state,provider,5000);
- assert.deepEqual(state.vaults[txid],{parameters,identity:{vault:vault.txid,queue:queue.txid},anchor:{genesis:txid,creator}});
+ assert.deepEqual(state.vaults[txid],{parameters,identity:{vault:vault.txid,...(shared?{}:{queue:queue.txid})},anchor:{genesis:txid,creator}});
  assert.equal(state.pending[txid],undefined);
  const countReader=provider.independentReader(provider.endpoints[0]!)!;
  countReader.tip=async()=>({height:42,hash:'aa'.repeat(32),hex:'',parent:'',merkle:'',time:parameters.epoch});
- const current=Array.from({length:2},(_,n)=>utxo(genesis,n));
+ const current=Array.from({length:2},(_,n)=>utxo(genesis,n+Number(shared)));
  const requests:string[]=[];
  let clocks=0;
  countReader.medianTime=async()=>{clocks++;return parameters.epoch+2*parameters.interval;};
