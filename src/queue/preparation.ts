@@ -7,6 +7,7 @@ import * as q from './protocol.js';
 import type {ElectrumCore} from '../electrum-core.js';
 import {addAnnouncement} from './discovery.js';
 export interface CreationQuote {transactions:number;approvals:number;preparationFees:string[];creationFee:string;totalFee:string;walletDebit:string;reserve:string;rewardCategory:string;recovery?:{operationId:string;transactionId:string;reservedBch:string;returnedBch:string}}
+export const isConfirmed=(coin:WalletCoin)=>((coin.utxo as {height?:number}).height??0)>0;
 function sequence(p:q.Parameters,coins:WalletCoin[],owner:WalletKey,provider:ElectrumCore,rate:bigint,consolidate=false){
  const network=String(provider.network) as 'mainnet'|'chipnet'|'regtest';
  const shared=provider.network===Network.CHIPNET;
@@ -97,6 +98,13 @@ function sequence(p:q.Parameters,coins:WalletCoin[],owner:WalletKey,provider:Ele
  * returns every token category.
  * Quote the complete sequence before asking for any signatures. */
 export function creationSequence(p:q.Parameters,coins:WalletCoin[],owner:WalletKey,provider:ElectrumCore,rate:bigint){
+ const confirmed=coins.filter(isConfirmed);
+ if(confirmed.length&&confirmed.length<coins.length){
+  try{
+   const direct=sequence(p,confirmed,owner,provider,rate);
+   if(!direct.preparations.length)return direct;
+  }catch{/* Fall back to the full inventory and normal funding diagnostics. */}
+ }
  try{return sequence(p,coins,owner,provider,rate);}catch(error){
   const canConsolidate=coins.length>16||coins.some(c=>c.utxo.token&&!c.utxo.token.nft&&(c.utxo.token.category!==p.rewardCategory||provider.network===Network.CHIPNET&&coins.length===16));
   if(!(error instanceof BchFundingError)||!canConsolidate)throw error;

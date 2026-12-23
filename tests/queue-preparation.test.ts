@@ -6,6 +6,7 @@ import {writeFile} from 'node:fs/promises';
 import {Network,SignatureTemplate,TransactionBuilder} from 'cashscript';
 import {binToHex,hexToBin,cashAddressToLockingBytecode,encodeTransaction,generateSigningSerializationBch,hash256,encodeDataPush,type Transaction} from '@bitauth/libauth';
 import {isolatedRegtest} from './fixtures/isolated-regtest.js';
+import {ChainExtension} from '../src/electrum-core.js';
 import {RegtestElectrum} from './fixtures/regtest-electrum.js';
 import {queueRelayPeer} from './fixtures/queue-relay-peer.js';
 import {rpc} from '../src/rpc.js';
@@ -19,11 +20,17 @@ import {announcementIn} from '../src/queue/discovery.js';
 test('automatic preparation: both public configurations, minimal approvals, recovery, exact fees and isolated P2P',{timeout:600000},async()=>isolatedRegtest(async()=>{
  const relay=await queueRelayPeer();let mocked=1790000000;await relay.peer('setmocktime',[mocked]);const results:unknown[]=[];let seed=100;
  try{
- for(const network of process.env.QUEUE_PREPARATION_CHIPNET_ONLY==='1'?[Network.CHIPNET]:[Network.MAINNET,Network.CHIPNET])for(const scenario of process.env.QUEUE_PREPARATION_SCENARIOS?.split(',')??['normal','one-independent','zero','one-only','bch/token','token/bch','token/token','same-token','token-only','reported-layout']){
+ for(const network of process.env.QUEUE_PREPARATION_CHIPNET_ONLY==='1'?[Network.CHIPNET]:[Network.MAINNET,Network.CHIPNET])for(const scenario of process.env.QUEUE_PREPARATION_SCENARIOS?.split(',')??['normal','one-independent','zero','zero-immediate','one-only','bch/token','token/bch','token/token','same-token','token-only','reported-layout']){
   console.log('Testing',network,scenario);
+  const immediate=scenario==='zero-immediate';
   class Local extends RegtestElectrum {
-   lose=false;broadcasts=0;
+   lose=false;broadcasts=0;extended=false;
    override async sendRawTransaction(raw:string){
+    // Simulate the transport proving a new tip before sending any bytes.
+    if(immediate&&!this.extended){
+     this.extended=true;await rpc('generatetoaddress',[1,miner]);this.headerCache.clear();await this.refresh();
+     throw new ChainExtension();
+    }
     const [accept]=await rpc('testmempoolaccept',[[raw]]);assert.equal(accept.allowed,true,JSON.stringify(accept));
     const id=await rpc<string>('sendrawtransaction',[raw]);this.broadcasts++;await this.refresh();
     await relay.until(async()=>{if((await relay.peer('getrawmempool')).includes(id))return true;mocked+=2;await rpc('setmocktime',[mocked]);await relay.peer('setmocktime',[mocked]);return false;},'preparation/creation '+scenario);
@@ -49,7 +56,7 @@ test('automatic preparation: both public configurations, minimal approvals, reco
   }else if(scenario==='normal'){await fund(true);await fund(true);}
   else if(scenario==='one-independent'){await fund(true);await fund(false);}
   else if(scenario==='one-only')await fund(true);
-  else if(scenario==='zero')await fund(false);
+  else if(scenario==='zero'||immediate)await fund(false);
   else if(scenario==='token-only'){reward=await token(true);}
   else {const a=await token();if(scenario.startsWith('token')||scenario==='same-token')stake=a;if(scenario.endsWith('token')||scenario==='same-token')reward=scenario==='token/token'?await token():a;}
   const parameters={stakingCategory:stake,rewardCategory:reward,epoch:(await rpc('getblockchaininfo')).mediantime-10000,interval:600,releases:scenario==='reported-layout'?8:20,cap:scenario==='reported-layout'?1200n:2000n};
@@ -68,10 +75,10 @@ test('automatic preparation: both public configurations, minimal approvals, reco
    for(const [i]of auth.plan.inputPaths){const sig=signer.generateSignature(hash256(generateSigningSerializationBch({transaction:tx,sourceOutputs:auth.plan.request.sourceOutputs,inputIndex:i},{coveredBytecode:auth.plan.request.sourceOutputs[i]!.lockingBytecode,signingSerializationType:Uint8Array.of(0x61)})));sig[64]=0x61;tx.inputs[i]!.unlockingBytecode=new Uint8Array([...encodeDataPush(sig),...encodeDataPush(signer.publicKey)]);}
    const raw=binToHex(encodeTransaction(tx));approvals++;await wallet.retain(op.id,raw);measured.push({step:op.step,bytes:raw.length/2,fee:op.plan.fee!});assert.equal(BigInt(raw.length/2)*rate,BigInt(op.plan.fee!));
    if(checkFeeChange&&approvals===1){advertised=rate+1n;const sent:number=p.broadcasts;await assert.rejects(()=>wallet.broadcast(op.id),/Relay fee policy increased/);assert.equal(p.broadcasts,sent);assert.equal((await wallet.get(op.id)).raw,raw);advertised=rate;}
-   if(approvals===1&&expected>1){p.lose=true;await assert.rejects(()=>wallet.broadcast(op.id),/Lost acknowledgement/);wallet=new QueueWallet(p,store);op=await wallet.resume(op.id,keys);assert.equal(op.stage,'pending');assert.equal(approvals,1);}
+   if(!immediate&&approvals===1&&expected>1){p.lose=true;await assert.rejects(()=>wallet.broadcast(op.id),/Lost acknowledgement/);wallet=new QueueWallet(p,store);op=await wallet.resume(op.id,keys);assert.equal(op.stage,'pending');assert.equal(approvals,1);}
    else op=await wallet.broadcast(op.id);
    if(op.step==='action')break;
-   if(approvals===1){await rpc('generatetoaddress',[1,miner]);p.headerCache.clear();await p.refresh();wallet=new QueueWallet(p,store);}
+   if(!immediate&&approvals===1){await rpc('generatetoaddress',[1,miner]);p.headerCache.clear();await p.refresh();wallet=new QueueWallet(p,store);}
    if(checkFeeChange){
     advertised=rate+1n;const changed=await wallet.advance(op.id,keys);assert.equal(changed.approved,false);await assert.rejects(()=>wallet.authorize(changed.id),/Confirm additional/);advertised=rate;
    }
@@ -86,7 +93,14 @@ test('automatic preparation: both public configurations, minimal approvals, reco
     assert.ok(newQuote.reservations?.some(u=>u.txid===op.txid&&u.satoshis>800000n));
     assert.equal(p.broadcasts,broadcasts,'reconciliation never broadcasts');
    }
-   const child=await wallet.advance(op.id,keys),same=await wallet.advance(op.id,keys);assert.equal(child.id,same.id,'no duplicate continuation');op=same;
+   const child=await wallet.advance(op.id,keys);
+   if(immediate){
+    assert.ok(p.extended);
+    assert.ok(child.sources.some(input=>input.txid===op.txid));
+    assert.equal((await p.transactionStatus(op.txid!)).confirmations,0);
+    op=child;continue;
+   }
+   const same=await wallet.advance(op.id,keys);assert.equal(child.id,same.id,'no duplicate continuation');op=same;
   }
   assert.equal(approvals,expected);assert.equal(p.broadcasts,expected);assert.equal(measured.reduce((n,c)=>n+BigInt(c.fee),0n).toString(),quote.totalFee);
   const index=new QueueIndexer(p,op.config!),synced=await index.sync();

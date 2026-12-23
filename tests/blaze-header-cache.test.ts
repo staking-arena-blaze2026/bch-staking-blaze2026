@@ -32,3 +32,57 @@ test('MTP evidence is bound to the exact validated tip, endpoint and network; fa
  await f.p.medianTime(13,f.tip(13).hash);assert.equal(reads,55);
  await f.p.medianTime(14);await f.p.medianTime(14);assert.equal(reads,77);
 });
+
+test('only the new suffix is fetched across transports, and a fork drops the old proof',async()=>{
+ const {p,tip,rows}=fixture(),background=p.backgroundReader();
+ background.endpoint=p.endpoint;
+ const ranges:number[][]=[];
+ const request=p.request;
+ p.request=background.request=async(method,...args)=>{
+  ranges.push(args.map(Number));return request(method,...args);
+ };
+ await background.verifyHeaderChain(0,tip(10),new Map());
+ await p.verifyHeaderChain(3,tip(13),new Map([[4,tip(4).hash]]));
+ assert.deepEqual(ranges,[[0,11],[11,3]]);
+ const old=tip(13);
+ const fork=Buffer.from(rows[13]!,'hex');fork.writeUInt32LE(99,76);rows[13]=fork.toString('hex');
+ await p.verifyHeaderChain(0,tip(13),new Map());
+ assert.equal(p.linkedHash(4,old),undefined);
+ assert.equal(p.linkedHash(13,tip(13)),tip(13).hash);
+ await assert.rejects(p.verifyHeaderChain(0,tip(13),new Map([[13,old.hash]])),/mismatch/);
+});
+
+test('one new MTP header advances the verified median window',async()=>{
+ const {p,tip,rows}=fixture();let reads=0;
+ p.request=async(_,height)=>{reads++;return rows[Number(height)];};
+ assert.equal(await p.medianTime(12,tip(12).hash),7);
+ assert.equal(await p.medianTime(13,tip(13).hash),8);
+ assert.equal(reads,12);
+});
+
+test('Chipnet activation warmed on a background reader remains linked across new blocks',async()=>{
+ const {tickContext,CHIPNET_ACTIVATION_MTP}=await import('../src/consensus-clock.js');
+ const rows:string[]=[],ranges:number[][]=[];
+ const p=new ElectrumCore(()=>{throw Error('No transport');},{network:'chipnet'});
+ const background=p.backgroundReader();
+ background.endpoint=p.endpoint='wss://chipnet.test';
+ for(let i=0;i<32;i++){
+  const bytes=Buffer.alloc(80);
+  if(i)Buffer.from(headerHash(rows[i-1]!),'hex').reverse().copy(bytes,4);
+  bytes.writeUInt32LE(CHIPNET_ACTIVATION_MTP-15+i,68);
+  rows.push(bytes.toString('hex'));
+ }
+ let headers=0;
+ p.request=background.request=async(method,start,count)=>{
+  if(method==='blockchain.block.header'){headers++;return rows[Number(start)];}
+  assert.equal(method,'blockchain.block.headers');
+  ranges.push([Number(start),Number(count)]);
+  return {count,hex:rows.slice(Number(start),Number(start)+Number(count)).join('')};
+ };
+ const at=async(reader:ElectrumCore,height:number)=>tickContext(reader,await reader.header(height));
+ assert.equal((await at(background,30)).activationHeight,20);
+ headers=0;
+ assert.equal((await at(p,31)).activationHeight,20);
+ assert.deepEqual(ranges,[[9,22],[31,1]]);
+ assert.ok(headers<=2,'no repeated activation search');
+});

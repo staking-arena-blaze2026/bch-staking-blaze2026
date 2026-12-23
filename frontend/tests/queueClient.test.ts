@@ -239,3 +239,17 @@ it('cancels a journal poll without interrupting a wallet action reading the same
  worker.respond([{stage:'signed'}]);
  await expect(action).resolves.toEqual([{stage:'signed'}]);
 });
+
+it('warms the financial worker without waiting for a background response or posting during signing',async()=>{
+ vi.stubGlobal('Worker',WorkerMock);
+ const warm=queueCall({operation:'warm'});
+ const worker=WorkerMock.instances[0]!;
+ worker.ready();await warm;
+ expect(worker.postMessage).toHaveBeenCalledWith({type:'warm',keys:[],config:undefined});
+ const signing=queueCall({operation:'beginSigning',id:'reviewed'});
+ await Promise.resolve();
+ await queueCall({operation:'warm'});
+ expect(worker.postMessage).toHaveBeenCalledTimes(2);
+ expect(WorkerMock.instances).toHaveLength(1);
+ worker.respond('ok');await expect(signing).resolves.toBe('ok');
+});

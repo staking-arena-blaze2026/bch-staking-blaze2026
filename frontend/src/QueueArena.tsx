@@ -190,6 +190,20 @@ export default function QueueArena(){
  const isProvisional=(vaultId:string)=>!publicIds.has(vaultId)&&liveCandidates.get(vaultId)?.status==='provisional';
  const confirmationLabel=(vaultId:string)=>isProvisional(vaultId)?unconfirmedVaultLabel:'Confirmed on-chain';
  const selectedConfig=configs.find(c=>id(c)===selectedId);
+ useEffect(()=>{
+  if(busy)return;
+  const refresh=()=>{
+   if(document.hidden)return;
+   try{
+    const keys=liveOwner&&pairing?.live?walletRef.current?.verificationKeys?.()??[]:[];
+    void queueCall({operation:'warm',config:selectedConfig},keys).catch(()=>{});
+   }catch{/* Wallet disconnected during public key derivation. */}
+  };
+  refresh();
+  const timer=window.setInterval(refresh,30000);
+  document.addEventListener('visibilitychange',refresh);
+  return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refresh);};
+ },[liveOwner,pairing?.live,selectedConfig?.anchor.genesis,busy]);
  const defaultReward=selectedConfig&&selectedConfig.parameters.rewardCategory!==ZERO?'1':'0.00002000';
  const reward=(selectedId?rewardDrafts[selectedId]:undefined)??defaultReward;
  const lifetime=useRef(new AbortController()),fingerprint=useRef(''),formEpoch=useRef(0),working=useRef(false);

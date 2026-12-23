@@ -168,6 +168,12 @@ export async function queueCall(intent:Record<string,unknown>,keys:WalletKey[]=[
  const operation=String(intent.operation);
  const retaining=operation==='retain'||operation==='signingFailed';
  if(networkLeaving&&!retaining)throw Error('Network changed; review again');
+ if(operation==='warm'){
+  const c=financial??=client(false,'wallet');
+  await c.ready;
+  if(!networkLeaving&&financial===c&&!c.closed&&!c.pending.size)c.worker.postMessage({type:'warm',keys,config:intent.config});
+  return;
+ }
  const recovery=operation==='reconcileOutstanding';
  const readOnly=recovery||['list','reportedQueue','catalog','owned','discover','discoverMempool','creationStatus'].includes(operation);
  if(readOnly){

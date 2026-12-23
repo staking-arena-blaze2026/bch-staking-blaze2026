@@ -68,16 +68,30 @@ export class ElectrumCore implements NetworkProvider {
   unresolvedChainPeers=new Set<string>();
   persistChainConflict?:(peers:string[])=>Promise<void>;
   private rawCache?: Map<string,string>;
-  // Only immutable, txid-validated bytes persist. Histories, proofs, UTXOs and tips
+  // Only immutable, txid-validated bytes persist here. Histories, UTXOs and tips
   // are always live. Peer scope preserves independent provider observations.
   private immutableRaw=new Map<string,string>();
-  private immutableBytes=0;
+  private bytes={immutable:0};
+  private signed=new Map<string,string>();
+  // Isolated transports share only content-addressed or chain-anchored evidence.
+  private evidenceScope:object={};
+  get verificationScope(){return this.evidenceScope;}
+  private shareEvidence(reader:ElectrumCore){
+    reader.evidenceScope=this.evidenceScope;
+    reader.immutableRaw=this.immutableRaw;reader.bytes=this.bytes;reader.signed=this.signed;
+    reader.linkedRanges=this.linkedRanges;reader.mtpEvidence=this.mtpEvidence;
+    reader.windows=this.windows;reader.inclusions=this.inclusions;
+    return reader;
+  }
+  backgroundReader(){
+    return this.shareEvidence(new ElectrumCore(this.connectionFactory,{network:this.network as 'mainnet'|'chipnet'|'regtest',endpoints:this.endpoints,timeoutMs:this.timeoutMs,maxTipAgeSeconds:this.maxTipAgeSeconds,maxHistoryEntries:this.maxHistoryEntries,maxTransactions:this.maxTransactions,maxRawBytes:this.maxRawBytes,allowBroadcast:false}));
+  }
   private readPeers=new Map<string,ElectrumCore>();
   independentReader(endpoint:string):ElectrumCore|undefined {
     // Test/adapter subclasses with custom sessions must supply their own semantics.
     if(this.session!==ElectrumCore.prototype.session)return undefined;
     let peer=this.readPeers.get(endpoint);
-    if(!peer){peer=new ElectrumCore(this.connectionFactory,{network:this.network as 'mainnet'|'chipnet'|'regtest',endpoints:[endpoint],timeoutMs:this.timeoutMs,maxTipAgeSeconds:this.maxTipAgeSeconds,maxHistoryEntries:this.maxHistoryEntries,maxTransactions:this.maxTransactions,maxRawBytes:this.maxRawBytes,allowBroadcast:false});this.readPeers.set(endpoint,peer);}
+    if(!peer){peer=new ElectrumCore(this.connectionFactory,{network:this.network as 'mainnet'|'chipnet'|'regtest',endpoints:[endpoint],timeoutMs:this.timeoutMs,maxTipAgeSeconds:this.maxTipAgeSeconds,maxHistoryEntries:this.maxHistoryEntries,maxTransactions:this.maxTransactions,maxRawBytes:this.maxRawBytes,allowBroadcast:false});this.readPeers.set(endpoint,this.shareEvidence(peer));}
     peer.onStage=this.onStage;peer.onTiming=this.onTiming;peer.onVerificationProgress=this.onVerificationProgress;
     return peer;
   }
@@ -120,6 +134,7 @@ export class ElectrumCore implements NetworkProvider {
       } catch (e) { errors.push(e); descriptions.push(`${endpoint}: ${String(e)}`); }
       finally { this.activeChainSession=false; connection.close(); this.rawCache = undefined; this.request = async () => { throw Error('Electrum session closed'); }; }
     }
+    if(pinnedEndpoint&&errors[0] instanceof ChainExtension)throw errors[0];
     const message=descriptions.join('; ');
     if(errors.length&&errors.every(error=>error instanceof ElectrumTransportError))throw new ElectrumTransportError(message,errors.at(-1)?.reason);
     throw Error(message);
@@ -152,35 +167,54 @@ export class ElectrumCore implements NetworkProvider {
     return 'reorg';
   }
   /** Link every relevant proof header to the selected tip, including gaps without vault activity. */
-  // Reuse only a fully linked range anchored to this exact peer/network/tip hash.
-  // Tips, histories, UTXOs and Merkle proofs are still freshly observed.
-  private linkedRanges=new Map<string,{first:number;hashes:Map<number,string>}>();
-  async verifyHeaderChain(firstHeight: number, tip: Header, expected: Map<number, string>) {
-    const context=this.network+':'+this.endpoint+':'+tip.height+':'+tip.hash;
-    const cached=this.linkedRanges.get(context);
-    if(cached&&cached.first<=firstHeight){
-      for(const [height,hash]of expected)if(height>=firstHeight&&height<=tip.height&&cached.hashes.get(height)!==hash)throw Error('Header chain mismatch');
-      return;
-    }
+  private linkedRanges=new Map<string,{first:number;last:number;hashes:Map<number,string>}>();
+  private inclusions=new Map<string,{height:number;hash:string}>();
+  private get chainKey(){return this.network+':'+this.endpoint;}
+  linkedHash(height:number,tip:Header){
+    const range=this.linkedRanges.get(this.chainKey);
+    return range?.hashes.get(tip.height)===tip.hash && height<=tip.height ? range.hashes.get(height) : undefined;
+  }
+  async verifyHeaderChain(firstHeight:number,tip:Header,expected:Map<number,string>):Promise<void>{
+    const key=this.chainKey,cached=this.linkedRanges.get(key);
+    const extend=cached&&cached.first<=firstHeight&&cached.last<=tip.height&&
+      (cached.last===tip.height?cached.hashes.get(cached.last)===tip.hash:
+       cached.last+1!==tip.height||!tip.parent||tip.parent===cached.hashes.get(cached.last));
+    if(extend){
+      for(const [height,hash] of expected)if(height>=firstHeight&&height<=cached.last&&cached.hashes.get(height)!==hash)throw Error('Header chain mismatch');
+      if(cached.last===tip.height)return;
+    }else if(cached&&cached.hashes.get(tip.height)!==tip.hash)this.linkedRanges.delete(key);
     const hashes=new Map<number,string>();
-    let previous: string | undefined;
-    for (let start = firstHeight; start <= tip.height; start += 2016) {
-      const count = Math.min(2016, tip.height-start+1);
+    let previous=extend?cached.hashes.get(cached.last):undefined;
+    const startHeight=extend?cached.last+1:firstHeight;
+    for(let start=startHeight;start<=tip.height;start+=2016){
+      const count=Math.min(2016,tip.height-start+1);
       const result = await this.request('blockchain.block.headers', start, count);
       if (result.count !== count || typeof result.hex !== 'string' || !new RegExp(`^[0-9a-f]{${count*160}}$`).test(result.hex)) throw Error('Incomplete header range');
       for (let i = 0; i < count; i++) {
         const hex = result.hex.slice(i*160, (i+1)*160), bytes = Buffer.from(hex, 'hex'), hash = headerHash(hex);
         const parent = Buffer.from(bytes.subarray(4,36)).reverse().toString('hex'), height = start+i;
+        if(extend&&height===startHeight&&parent!==previous){
+          // A fork since the last session. Rebuild against the new anchor.
+          this.linkedRanges.delete(key);
+          return this.verifyHeaderChain(firstHeight,tip,expected);
+        }
         if ((previous && parent !== previous) || (expected.has(height) && expected.get(height) !== hash) || (height === tip.height && hash !== tip.hash)) throw Error('Header chain mismatch');
         hashes.set(height,hash);previous = hash;
       }
     }
-    if(hashes.size<=100000){
-      // Bounded memory, independent evidence for each endpoint.
-      if(!this.linkedRanges.has(context)&&this.linkedRanges.size>=4)this.linkedRanges.delete(this.linkedRanges.keys().next().value!);
-      this.linkedRanges.set(context,{first:firstHeight,hashes});
+    // Publish only after validating the complete suffix. Never mutate a range
+    // concurrently replaced by another transport.
+    if(extend){
+      if(this.linkedRanges.get(key)!==cached||cached.last!==startHeight-1)return;
+      for(const [height,hash] of hashes)cached.hashes.set(height,hash);
+      cached.last=tip.height;
+      if(cached.hashes.size>250000)this.linkedRanges.delete(key);
+    }else if(hashes.size<=250000){
+      if(!this.linkedRanges.has(key)&&this.linkedRanges.size>=4)this.linkedRanges.delete(this.linkedRanges.keys().next().value!);
+      this.linkedRanges.set(key,{first:firstHeight,last:tip.height,hashes});
     }
   }
+  private windows=new Map<string,Header[]>();
   // A validated MTP window is immutable for its exact terminal hash. Keep this
   // separate from live tips/UTXOs/history; it provides no input availability evidence.
   private mtpEvidence=new Map<string,number>();
@@ -188,14 +222,22 @@ export class ElectrumCore implements NetworkProvider {
     const context=expectedTipHash ? `${this.network}:${this.endpoint}:${height}:${expectedTipHash}` : undefined;
     if(context&&this.mtpEvidence.has(context))return this.mtpEvidence.get(context)!;
     const headers: Header[] = [];
-    const fetched=await Promise.all(Array.from({length:Math.min(11,height+1)},(_,i)=>this.header(Math.max(0,height-10)+i)));
+    const window=context?this.windows.get(this.chainKey):undefined;
+    const last=window?.at(-1);
+    const next=last&&last.height+1===height?await this.header(height):undefined;
+    const fetched=window&&next&&next.parent===last!.hash?[...window,next].slice(-11):
+      await Promise.all(Array.from({length:Math.min(11,height+1)},(_,i)=>this.header(Math.max(0,height-10)+i)));
     for (const h of fetched) {
       if (headers.length && h.parent !== headers.at(-1)!.hash) throw Error('Inconsistent MTP headers');
       headers.push(h);
     }
     if (expectedTipHash && headers.at(-1)!.hash !== expectedTipHash) throw Error('MTP tip mismatch');
     const mtp=headers.map(h => h.time).sort((a,b) => a-b)[Math.floor(headers.length/2)]!;
-    if(context){if(this.mtpEvidence.size>=32)this.mtpEvidence.delete(this.mtpEvidence.keys().next().value!);this.mtpEvidence.set(context,mtp);}
+    if(context){
+      if(!last||height>=last.height)this.windows.set(this.chainKey,headers);
+      if(this.mtpEvidence.size>=32)this.mtpEvidence.delete(this.mtpEvidence.keys().next().value!);
+      this.mtpEvidence.set(context,mtp);
+    }
     return mtp;
   }
   private async scriptHistory(script: string, mempool: boolean): Promise<HistoryEntry[]> {
@@ -216,12 +258,12 @@ export class ElectrumCore implements NetworkProvider {
     const cached = this.rawCache?.get(txid); if (cached) return cached;
     if (this.rawCache && this.rawCache.size >= this.maxTransactions) throw Error('Raw transaction limit exceeded');
     const identity=this.network+':'+this.endpoint+':'+txid;
-    const raw = this.immutableRaw.get(identity) ?? await this.request('blockchain.transaction.get', txid, false);
+    const raw = this.immutableRaw.get(identity) ?? this.signed.get(txid) ?? await this.request('blockchain.transaction.get', txid, false);
     if (typeof raw !== 'string' || raw.length/2 + this.rawBytes > this.maxRawBytes) throw Error('Raw transaction byte limit exceeded; snapshot withheld');
     decodeRawTransaction(raw, txid);
     if(!this.immutableRaw.has(identity)&&raw.length/2<=this.maxRawBytes){
-      while(this.immutableRaw.size>=512||this.immutableBytes+raw.length/2>this.maxRawBytes){const first=this.immutableRaw.keys().next().value;if(first===undefined)break;this.immutableBytes-=this.immutableRaw.get(first)!.length/2;this.immutableRaw.delete(first);}
-      this.immutableRaw.set(identity,raw);this.immutableBytes+=raw.length/2;
+      while(this.immutableRaw.size>=512||this.bytes.immutable+raw.length/2>this.maxRawBytes){const first=this.immutableRaw.keys().next().value;if(first===undefined)break;this.bytes.immutable-=this.immutableRaw.get(first)!.length/2;this.immutableRaw.delete(first);}
+      this.immutableRaw.set(identity,raw);this.bytes.immutable+=raw.length/2;
     }
     if(this.rawCache&&!this.rawCache.has(txid)) {if(this.rawCache.size>=this.maxTransactions)throw Error('Raw transaction limit exceeded');this.rawBytes+=raw.length/2;this.rawCache.set(txid,raw);}
     return raw;
@@ -229,6 +271,7 @@ export class ElectrumCore implements NetworkProvider {
   async transaction(txid: string, height?: number): Promise<any> {
     const tx = decodeRawTransaction(await this.getRawTransaction(txid), txid);
     if (height === undefined || height <= 0) return { ...tx, confirmations: 0 };
+    const key=this.chainKey+':'+txid;
     const [proof,header] = await Promise.all([this.request('blockchain.transaction.get_merkle', txid, height),this.header(height)]);
     if (proof.block_height !== height || !Number.isSafeInteger(proof.pos) || proof.pos < 0 || !Array.isArray(proof.merkle) || proof.merkle.length > 32 || proof.merkle.some((s: any) => !isHash(s))) throw Error('Invalid transaction proof');
     let hash: Buffer = Buffer.from(txid, 'hex').reverse();
@@ -238,15 +281,25 @@ export class ElectrumCore implements NetworkProvider {
       hash = hash256(Buffer.concat(position % 2 ? [other, hash] : [hash, other])); position = Math.floor(position/2);
     }
     if (position !== 0 || Buffer.from(hash).reverse().toString('hex') !== header.merkle) throw Error('Transaction Merkle proof mismatch');
+    if(this.inclusions.size>=2048)this.inclusions.delete(this.inclusions.keys().next().value!);
+    this.inclusions.set(key,{height,hash:header.hash});
     return { ...tx, confirmations: 1, blockhash: header.hash, height };
   }
-  async transactionStatus(txid: string, observed?: HistoryEntry, pinnedTip?:Header) {
-    // A raw transaction lookup does not prove confirmation. Locate it through one of its output scripts.
+  // A Merkle proof is reusable only when its block is still linked to this
+  // peer's current tip. This says nothing about whether an output is spent.
+  confirmedSource(txid:string,tip:Header,height?:number){
+    const proof=this.inclusions.get(this.chainKey+':'+txid);
+    if(!proof||(height!==undefined&&height!==proof.height)||this.linkedHash(proof.height,tip)!==proof.hash)return;
+    return this.transaction(txid).then(tx=>({...tx,height:proof.height,blockhash:proof.hash,confirmations:tip.height-proof.height+1}));
+  }
+  async transactionStatus(txid:string,observed?:HistoryEntry,pinnedTip?:Header,historyFor=(script:string)=>this.history(script)){
     if(observed&&(observed.tx_hash!==txid||!Number.isSafeInteger(observed.height)||observed.height< -1))throw Error('Invalid observed transaction status');
+    const known=pinnedTip&&this.confirmedSource(txid,pinnedTip,observed?.height);
+    if(known)return known;
     const entry = observed ?? await (async()=>{
       const tx=await this.transaction(txid);
       if(!tx.vout.length)throw Error('Transaction has no outputs');
-      return (await this.history(tx.vout[0].scriptPubKey.hex)).find(h=>h.tx_hash===txid);
+      return (await historyFor(tx.vout[0].scriptPubKey.hex)).find(h=>h.tx_hash===txid);
     })();
     if (!entry) throw Error('Transaction status unavailable');
     const tip = pinnedTip??await this.tip();
@@ -307,7 +360,7 @@ export class ElectrumCore implements NetworkProvider {
     }
     return outputs;
   }
-  async sendRawTransaction(raw: string): Promise<string> {
+  async sendRawTransaction(raw: string,agreed?:{height:number;hash:string}): Promise<string> {
     if(!this.allowBroadcast)throw Error('Electrum broadcasting disabled');
     if(!this.activeChainSession || (this.network!==Network.MAINNET&&this.network!==Network.REGTEST&&this.network!==Network.CHIPNET))throw Error('Broadcast requires a verified active '+this.network+' session');
     const tx=decodeRawTransaction(raw);
@@ -316,10 +369,18 @@ export class ElectrumCore implements NetworkProvider {
       const tip=await this.tip(),context=await tickContext(this,tip),mtp=await this.medianTime(tip.height,tip.hash);
       if(context.activationHeight===undefined)throw Error('Chipnet upgrade activation unverified');
       const decoded=decodeTransaction(hexToBin(raw));if(typeof decoded==='string'||!transactionFinal(decoded,{height:tip.height,mtp,...context}))throw Error('Non-final chipnet transaction');
-      if(await this.classifyTipChange(tip)!=='same')throw new ChainExtension();
+      const moved=await this.classifyTipChange(agreed??tip);
+      if(moved==='reorg')throw Error('Reorganization before broadcast');
+      if(moved==='extension')throw new ChainExtension();
     }
     const result=await this.request('blockchain.transaction.broadcast',raw);
     if(result!==tx.txid)throw Error('Electrum broadcast response does not match transaction ID; acceptance is uncertain');
+    // A locally signed transaction is identified by its exact bytes. Its
+    // presence and spendability still require independent provider observations.
+    if(raw.length<=200000){
+      if(this.signed.size>=16)this.signed.delete(this.signed.keys().next().value!);
+      this.signed.set(tx.txid,raw);
+    }
     return result;
   }
 }

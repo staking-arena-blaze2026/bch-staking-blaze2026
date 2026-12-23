@@ -1,0 +1,254 @@
+{
+  "baseline": "43000da3fa40b0cba9086d9686a48dbed018dce6",
+  "method": "Three runs per version. Isolated BCHN regtest, synthetic wallet and two simulated Electrum hosts backed by one node. Each transport call adds 30 ms. Confirmed BCH wallet inputs, then a vault and two offers without mining. No user approval time. Foreground calls include prepare, authorize, retain and broadcast. Background calls are reported separately.",
+  "repeat": "ARENA_NETWORK=regtest QUEUE_VERIFICATION_BENCHMARK=1 QUEUE_ATOMIC_ONLY=1 QUEUE_PERFORMANCE_RESULTS=/tmp/queue-results.json node_modules/.bin/tsx tests/queue-performance.test.ts",
+  "runs": {
+    "before": [
+      {
+        "at": "2026-12-20T23:18:36.688Z",
+        "background": [],
+        "actions": [
+          {
+            "kind": "create",
+            "approvals": 1,
+            "prepareMs": 650,
+            "authorizeMs": 1283,
+            "signatureToPendingMs": 1341,
+            "prepareCalls": 4,
+            "authorizeCalls": 48,
+            "signatureToPendingCalls": 28
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 1224,
+            "authorizeMs": 1457,
+            "signatureToPendingMs": 981,
+            "prepareCalls": 11,
+            "authorizeCalls": 40,
+            "signatureToPendingCalls": 40
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 753,
+            "authorizeMs": 1285,
+            "signatureToPendingMs": 1184,
+            "prepareCalls": 11,
+            "authorizeCalls": 44,
+            "signatureToPendingCalls": 46
+          }
+        ]
+      },
+      {
+        "at": "2026-12-20T23:19:27.880Z",
+        "background": [],
+        "actions": [
+          {
+            "kind": "create",
+            "approvals": 1,
+            "prepareMs": 438,
+            "authorizeMs": 820,
+            "signatureToPendingMs": 826,
+            "prepareCalls": 4,
+            "authorizeCalls": 48,
+            "signatureToPendingCalls": 28
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 668,
+            "authorizeMs": 1254,
+            "signatureToPendingMs": 1328,
+            "prepareCalls": 11,
+            "authorizeCalls": 40,
+            "signatureToPendingCalls": 40
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 620,
+            "authorizeMs": 1267,
+            "signatureToPendingMs": 1122,
+            "prepareCalls": 11,
+            "authorizeCalls": 44,
+            "signatureToPendingCalls": 46
+          }
+        ]
+      },
+      {
+        "at": "2026-12-20T23:20:20.672Z",
+        "background": [],
+        "actions": [
+          {
+            "kind": "create",
+            "approvals": 1,
+            "prepareMs": 1905,
+            "authorizeMs": 1572,
+            "signatureToPendingMs": 1167,
+            "prepareCalls": 4,
+            "authorizeCalls": 48,
+            "signatureToPendingCalls": 28
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 881,
+            "authorizeMs": 966,
+            "signatureToPendingMs": 1224,
+            "prepareCalls": 11,
+            "authorizeCalls": 40,
+            "signatureToPendingCalls": 40
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 509,
+            "authorizeMs": 1013,
+            "signatureToPendingMs": 1113,
+            "prepareCalls": 11,
+            "authorizeCalls": 44,
+            "signatureToPendingCalls": 46
+          }
+        ]
+      }
+    ],
+    "after": [
+      {
+        "at": "2026-12-20T23:20:44.694Z",
+        "background": [
+          {
+            "requests": 49,
+            "milliseconds": 1055
+          },
+          {
+            "requests": 19,
+            "milliseconds": 1071
+          }
+        ],
+        "actions": [
+          {
+            "kind": "create",
+            "approvals": 1,
+            "prepareMs": 406,
+            "authorizeMs": 279,
+            "signatureToPendingMs": 560,
+            "prepareCalls": 4,
+            "authorizeCalls": 14,
+            "signatureToPendingCalls": 19
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 932,
+            "authorizeMs": 832,
+            "signatureToPendingMs": 954,
+            "prepareCalls": 11,
+            "authorizeCalls": 20,
+            "signatureToPendingCalls": 25
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 534,
+            "authorizeMs": 649,
+            "signatureToPendingMs": 733,
+            "prepareCalls": 11,
+            "authorizeCalls": 24,
+            "signatureToPendingCalls": 27
+          }
+        ]
+      },
+      {
+        "at": "2026-12-20T23:22:19.600Z",
+        "background": [
+          {
+            "requests": 49,
+            "milliseconds": 1639
+          },
+          {
+            "requests": 19,
+            "milliseconds": 648
+          }
+        ],
+        "actions": [
+          {
+            "kind": "create",
+            "approvals": 1,
+            "prepareMs": 512,
+            "authorizeMs": 294,
+            "signatureToPendingMs": 643,
+            "prepareCalls": 4,
+            "authorizeCalls": 14,
+            "signatureToPendingCalls": 19
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 749,
+            "authorizeMs": 634,
+            "signatureToPendingMs": 693,
+            "prepareCalls": 11,
+            "authorizeCalls": 20,
+            "signatureToPendingCalls": 25
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 460,
+            "authorizeMs": 722,
+            "signatureToPendingMs": 733,
+            "prepareCalls": 11,
+            "authorizeCalls": 24,
+            "signatureToPendingCalls": 27
+          }
+        ]
+      },
+      {
+        "at": "2026-12-20T23:22:45.492Z",
+        "background": [
+          {
+            "requests": 49,
+            "milliseconds": 1133
+          },
+          {
+            "requests": 19,
+            "milliseconds": 1228
+          }
+        ],
+        "actions": [
+          {
+            "kind": "create",
+            "approvals": 1,
+            "prepareMs": 430,
+            "authorizeMs": 357,
+            "signatureToPendingMs": 916,
+            "prepareCalls": 4,
+            "authorizeCalls": 14,
+            "signatureToPendingCalls": 19
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 1062,
+            "authorizeMs": 689,
+            "signatureToPendingMs": 840,
+            "prepareCalls": 11,
+            "authorizeCalls": 20,
+            "signatureToPendingCalls": 25
+          },
+          {
+            "kind": "insert",
+            "approvals": 1,
+            "prepareMs": 489,
+            "authorizeMs": 792,
+            "signatureToPendingMs": 695,
+            "prepareCalls": 11,
+            "authorizeCalls": 24,
+            "signatureToPendingCalls": 27
+          }
+        ]
+      }
+    ]
+  }
+}

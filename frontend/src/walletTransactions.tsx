@@ -20,6 +20,7 @@ export interface WalletTransactions {
   importVault?(config:import('../../src/arena-core').VaultConfig):Promise<{config:import('../../src/arena-core').VaultConfig;category:string}>;
   close?():void;
   publicKey(): string;
+  verificationKeys?(): import('../../src/transactions-core').WalletKey[];
   execute(intent: Record<string,unknown>): Promise<{txid:string;status:string;operation?:import('../../src/browser-wallet').WalletOperation}>;
 }
 export const WalletTransactionsContext = createContext<WalletTransactions|null>(null);

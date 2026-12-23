@@ -29,8 +29,8 @@ class ChangedWalletInput extends Error {}
 type VerifyOrigin=(source:ElectrumCore,ancestry:ReturnType<typeof ancestryVerifier>)=>Promise<void>;
 
 /** Verify supplied public source coins against raw transactions, token UTXOs, proofs and linked tip headers. */
-export async function verifyCoins(p:ElectrumCore,coins:SpendableUtxo[],peer:string,allowUnconfirmed=false,verifyOrigin?:VerifyOrigin){
- const tip=await p.tip(),mtp=await p.medianTime(tip.height,tip.hash),transactions=new Map<string,any>(),scriptCoins=new Map<string,SpendableUtxo[]>(),context=await tickContext(p,tip),ancestry=ancestryVerifier(p,{height:tip.height,mtp,...context},tip);
+export async function verifyCoins(p:ElectrumCore,coins:SpendableUtxo[],peer:string,allowUnconfirmed=false,verifyOrigin?:VerifyOrigin,initial?:Header){
+ const tip=initial??await p.tip(),mtp=await p.medianTime(tip.height,tip.hash),transactions=new Map<string,any>(),scriptCoins=new Map<string,SpendableUtxo[]>(),context=await tickContext(p,tip),ancestry=ancestryVerifier(p,{height:tip.height,mtp,...context},tip);
  const selected=new Set(coins.map(coin=>coin.txid+':'+coin.vout));
  await boundedMap([...new Set(coins.map(c=>c.lockingBytecode).filter((s):s is string=>!!s))],4,async script=>{scriptCoins.set(script,await p.getUtxosForLockingBytecode(script,selected));});
  for(const coin of coins){
@@ -66,16 +66,19 @@ export async function verifyCoins(p:ElectrumCore,coins:SpendableUtxo[],peer:stri
 export async function verifyCoinsAcrossPeers(p:ElectrumCore,coins:SpendableUtxo[],allowUnconfirmed=false,progress?:(message:string)=>void,options:{verifyOrigin?:VerifyOrigin;readFeeRate?:(source:ElectrumCore)=>Promise<bigint>}={}) {
  let changedInput=false;
  try {
-  return await verifiedProviders(p,walletPeers(p),async (peer,source)=>{
-   let value;
-   try { value=await verifyCoins(source,coins,peer,allowUnconfirmed,options.verifyOrigin); }
+  return await verifiedProviders(p,walletPeers(p),async (peer,source,initial)=>{
+   let value,feeRate:bigint|undefined;
+   try {
+    value=await verifyCoins(source,coins,peer,allowUnconfirmed,async(p,ancestry)=>{
+     await options.verifyOrigin?.(p,ancestry);
+     feeRate=await options.readFeeRate?.(p);
+    },initial);
+   }
    catch(error){
     if(error instanceof ChangedWalletInput)changedInput=true;
     throw error;
    }
-   const feeRate=await options.readFeeRate?.(source),tip=await source.tip();
-   if(tip.hash!==value.hash){const moved=await source.classifyTipChange(value);if(moved==='reorg')throw Error('Reorganization after input verification');throw new ChainExtension();}
-   return {value:{...value,feeRate},tip,identity:json({hash:value.hash,mtp:value.mtp,ancestry:value.ancestry,feeRate})};
+   return {value:{...value,feeRate},tip:initial,identity:json({hash:value.hash,mtp:value.mtp,ticks:value.nextBlockTicks,ancestry:value.ancestry,feeRate})};
   },{onProgress:progress,parallel:true});
  }catch(error){
   if(changedInput&&error instanceof ProviderVerificationError&&!p.unresolvedChainPeers?.size)

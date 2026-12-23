@@ -8,7 +8,7 @@ import {confirmedWalletTransaction} from '../../src/electrum-wallet';
 import {ProviderVerificationError} from '../../src/verified-providers';
 import {readQueueCatalog} from '../../src/queue/catalog';
 import {QueueIndexer} from '../../src/queue/chain';
-import {QueueWallet,BrowserQueueStore} from '../../src/queue/wallet';
+import {QueueWallet,BrowserQueueStore,warmQueueVerification} from '../../src/queue/wallet';
 import {json} from '../../src/arena-core';
 import {v3Config} from './v3Config';
 import {providerConflictStore} from './providerConflictStore';
@@ -37,7 +37,33 @@ scope.addEventListener('unhandledrejection', event=>{
  scope.postMessage({type:'fatal',frames:frames(event.reason)});
 });
 let pending:Promise<void>=Promise.resolve();
-scope.onmessage=event=>{pending=pending.catch(()=>{}).then(async()=>{const {id,intent,keys=[]}=event.data;const heartbeat=readOnly?undefined:setInterval(()=>scope.postMessage({type:'heartbeat',id,message:'Still checking blockchain information: '+stage}),5000);try{
+// Background sockets share immutable evidence with the financial worker, but
+// never take its journal lock or queue ahead of retain/authorize/submit.
+let background:ReturnType<typeof provider.backgroundReader>|undefined;
+let warming=false;
+let nextWarm:{keys:import('../../src/transactions-core').WalletKey[];config?:import('../../src/queue/chain').Config}|undefined;
+async function warm(){
+ if(warming)return;
+ warming=true;
+ try{
+  await loadConflicts();
+  const reader=background??=provider.backgroundReader();
+  reader.onTiming=provider.onTiming;
+  reader.persistChainConflict=async hosts=>{
+   if(!hosts.length)return; // Only foreground quorum checks can clear a conflict.
+   for(const host of hosts)provider.unresolvedChainPeers.add(host);
+   await provider.persistChainConflict?.([...provider.unresolvedChainPeers]);
+  };
+  while(nextWarm&&!failure){
+   const {keys,config}=nextWarm;nextWarm=undefined;
+   try{await warmQueueVerification(reader,keys,config);}catch{/* Fresh financial checks remain mandatory. */}
+  }
+ }finally{warming=false;}
+}
+scope.onmessage=event=>{
+ if(!readOnly&&event.data.type==='warm'){nextWarm=event.data;void warm();return;}
+ if(event.data.intent?.operation==='invalidate')nextWarm=undefined;
+ pending=pending.catch(()=>{}).then(async()=>{const {id,intent,keys=[]}=event.data;const heartbeat=readOnly?undefined:setInterval(()=>scope.postMessage({type:'heartbeat',id,message:'Still checking blockchain information: '+stage}),5000);try{
  const operation=String(intent.operation),reading=['list','reportedQueue','catalog','owned','discover','discoverMempool','creationStatus'].includes(operation);
  const reconciling=recovery&&operation==='reconcileOutstanding';
  if(readOnly&&!reading&&!reconciling)throw Error('Read-only queue worker cannot sign, journal or broadcast');

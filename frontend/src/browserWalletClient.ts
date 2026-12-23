@@ -210,7 +210,9 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
     progress('Checking wallet inputs and current fee policy before approval…');
     let authorized;try{authorized=await measure('signing-authorization',()=>queueCall({operation:'authorize',id:result.id}));}catch(error){
      const details=(error as {details?:{code?:string;verification?:string}}).details;
-     if(details?.verification==='conflict')throw error;
+     // A continuation is bound to an already signed preparation. Never
+     // automatically replace it with a new funding plan during propagation.
+     if(result.parent||details?.verification==='conflict')throw error;
      const changedInputs=details?.code==='selected-inputs-changed';
      if(refreshed||!changedInputs&&!/Fee policy changed|Blockchain reorganized|Tip changed/.test(String(error)))throw error;
      guard();refreshed=true;
@@ -257,7 +259,7 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
     const details=(failure as {details?:Record<string,unknown>}).details;
     throw Object.assign(failure,{details:{...details,operationId:result.id}});
    }finally{v3Approval=false;}
-  },publicKey(){check();const key=getManager().getPubkey(0,0n);if(!key)throw Error('Wallet receive key unavailable');return binToHex(key);},async inventory(limit=40){if(![40,200].includes(limit))throw Error("Unsupported scan bound");scanLimit=limit;await startup;return rpc('scan',keys());},async operations(){await startup;const list=await rpc('list') as WalletOperation[];list.forEach(rememberGenesis);return list;},async inspect(id){await startup;const op=await rpc('get',id) as WalletOperation;if(op.step==='complete')await finish(op);return op;},async importVault(config){await startup;const result=await rpc('importVault',config,true);saveLocalVault(result.config,result.category);return result;},async execute(intent){
+  },verificationKeys:()=>keys(2),publicKey(){check();const key=getManager().getPubkey(0,0n);if(!key)throw Error('Wallet receive key unavailable');return binToHex(key);},async inventory(limit=40){if(![40,200].includes(limit))throw Error("Unsupported scan bound");scanLimit=limit;await startup;return rpc('scan',keys());},async operations(){await startup;const list=await rpc('list') as WalletOperation[];list.forEach(rememberGenesis);return list;},async inspect(id){await startup;const op=await rpc('get',id) as WalletOperation;if(op.step==='complete')await finish(op);return op;},async importVault(config){await startup;const result=await rpc('importVault',config,true);saveLocalVault(result.config,result.category);return result;},async execute(intent){
   const check=authorizationCheck();
   await startup;let op:WalletOperation;
   if(intent.kind==='cancel')return finish(await rpc('cancel',intent.id));

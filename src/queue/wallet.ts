@@ -4,7 +4,7 @@ import {timed} from '../operation-timing.js';
 import {BchFundingError,TokenFundingError,errorMessage} from './funding.js';
 import {TransactionBuilder,placeholderP2PKHUnlocker,placeholderSignature,type SpendableUtxo} from 'cashscript';
 import {binToHex,hexToBin,decodeTransaction,hashTransaction,type Transaction} from '@bitauth/libauth';
-import type {ElectrumCore} from '../electrum-core.js';
+import {ChainExtension,type ElectrumCore} from '../electrum-core.js';
 import {verifyCoins,verifyCoinsAcrossPeers,confirmedWalletTransaction,walletPeers} from '../electrum-wallet.js';
 import {walletAddress,walletScript,validateWalletSigned,type WalletKey,type WalletCoin,type BrowserPlan} from '../transactions-core.js';
 import {ProviderVerificationError,verifiedProviders} from '../verified-providers.js';
@@ -17,7 +17,7 @@ import {QueueIndexer,type Config} from './chain.js';
 import {authenticateGenesis,insertionPoint,cancellationPoint,genesisStateIndex} from './indexer.js';
 import {policyRate} from './fees.js';
 import * as q from './protocol.js';
-import {creationSequence,type CreationQuote} from './preparation.js';
+import {creationSequence,isConfirmed,type CreationQuote} from './preparation.js';
 export type Intent={kind:'recover';operationId:string}|{kind:'create';parameters:q.Parameters}|{kind:'insert';config:Config;terms:q.Score}|{kind:'cancel';config:Config;offerId:string}|{kind:'withdraw';config:Config;offerId:string;claimTxid?:string}|{kind:'claim';config:Config;expectedHead?:string};
 export interface Operation {
  id:string;intent:Intent;owner:WalletKey;keys:WalletKey[];stage:'review'|'signed'|'pending'|'confirmed'|'conflict'|'discarded';
@@ -43,13 +43,24 @@ function matchesSignedSources(tx:Transaction,sources:SpendableUtxo[]){
   tx.inputs.every(i=>points.delete(binToHex(i.outpointTransactionHash)+':'+i.outpointIndex));
 }
 const readFeeRate=async(p:ElectrumCore)=>policyRate(await p.request('blockchain.relayfee'));
+/** Speculative reads never authorize a plan or change a reservation. */
+export async function warmQueueVerification(p:ElectrumCore,keys:WalletKey[],config?:Config){
+ return timed(p,'background-verification',async()=>{
+  const scripts=keys.slice(0,6).map(key=>walletScript(key.publicKey));
+  const candidates=scripts.length?await p.session(()=>boundedMap(scripts,4,script=>p.reportedUtxosForLockingBytecode(script))):[];
+  const inputs=candidates.flat().filter(u=>!u.token?.nft).sort((a,b)=>a.satoshis>b.satoshis?-1:1).slice(0,16);
+  const index=config&&new QueueIndexer(p,config);
+  await verifyCoinsAcrossPeers(p,inputs,true,undefined,{verifyOrigin:index?(source,ancestry)=>index.authenticateOrigin(source,ancestry):undefined});
+ });
+}
 /** Plans, public derivation paths and signed bytes are durable; private keys
  * never enter this service. All actions share the same approval/broadcast path. */
 export class QueueWallet {
+ private acceptedPreparation?:string;
  private preliminary?:{scope:string;key:string;sequence:ReturnType<typeof creationSequence>};
  private discovery?:{id:string;peer:string;rows:Map<string,SpendableUtxo[]>;rate:bigint};
  private readonly reviewed=new Map<string,{seal:string;tip?:string;height?:number;authorizedAt?:number}>();
- invalidateReviews(){this.reviewed.clear();this.discovery=undefined;this.preliminary=undefined;}
+ invalidateReviews(){this.acceptedPreparation=undefined;this.reviewed.clear();this.discovery=undefined;this.preliminary=undefined;}
  private seal(op:Operation){return json({intent:op.intent,owner:op.owner,keys:op.keys,step:op.step,plan:op.plan,sources:op.sources,rate:op.rate,config:op.config,offerId:op.offerId,network:op.network,quote:op.quote,completed:op.completed,spentFees:op.spentFees,parent:op.parent,reservations:op.reservations,referenceVault:op.referenceVault,recovery:op.recovery});}
  constructor(readonly provider:ElectrumCore,readonly store:Store){}
  async get(id:string){const op=(await this.store.list()).find(o=>o.id===id);if(!op)throw Error('Unknown queue operation');if(op.network&&op.network!==this.network())throw Error('Queue journal network mismatch');if(!['action','wallet-preparation','wallet-recovery'].includes(op.step))throw Error('Legacy transaction evidence requires manual inspection');return op;}
@@ -135,6 +146,11 @@ export class QueueWallet {
   return {kind:'offer',label,request,inputPaths,signers,fee:built.fee.toString()};
  }
  private select<T>(coins:WalletCoin[],asset:string,amount:bigint,build:(selected:WalletCoin[])=>T,limit=16):T{
+  const confirmed=coins.filter(isConfirmed);
+  if(confirmed.length&&confirmed.length<coins.length){
+   try{return this.select(confirmed,asset,amount,build,limit);}
+   catch(error){if(!/Insufficient|dust|minimum|negative|lower than/i.test(String(error)))throw error;}
+  }
   const eligible=coins.filter(c=>!c.utxo.token||asset!==q.ZERO&&c.utxo.token.category===asset),selected:WalletCoin[]=[];
   // Token inputs first, then the fewest largest BCH coins needed for the measured fee.
   eligible.sort((a,b)=>a.utxo.token&&!b.utxo.token?-1:!a.utxo.token&&b.utxo.token?1:a.utxo.satoshis>b.utxo.satoshis?-1:1);
@@ -215,14 +231,14 @@ export class QueueWallet {
    op.stage==='discarded'||!inspect&&!needsQueueRecovery(op))return;
   return this.reconcileReservation(op,!inspect,true);
  }
- async prepare(intent:Intent,keys:WalletKey[],previous?:Operation,continuation?:{id:string;parent:string;completed:number;spentFees:string},discoveryId?:string,creationReview?:'preview'|Operation):Promise<Operation>{
+ async prepare(intent:Intent,keys:WalletKey[],previous?:Operation,continuation?:{id:string;parent:string;completed:number;spentFees:string;funding?:Operation},discoveryId?:string,creationReview?:'preview'|Operation):Promise<Operation>{
   if(creationReview&&(intent.kind!=='create'||previous||continuation))throw Error('An offline quote can only prepare a new vault');
   if(previous?.network&&previous.network!==this.network())throw Error('Queue journal network mismatch');
   if(previous&&(previous.raw||previous.signedEvidence||!['unsigned','rejected'].includes(previous.signing)))throw Error('Uncertain or signed operations cannot be rebuilt');
   if(previous)this.reviewed.delete(previous.id);
   if(intent.kind==='recover')return this.prepareRecovery(intent.operationId,keys,previous);
   const owner=keys.find(k=>k.path==='receive'&&k.index===0);if(!owner||previous&&previous.owner.publicKey!==owner.publicKey)throw Error('Resume with the original wallet');
-  const id=previous?.id??continuation?.id??crypto.randomUUID(),inventory=await this.inventory(keys,id,undefined,discoveryId,typeof creationReview==='object'?creationReview:undefined),coins=inventory.coins;
+  const id=previous?.id??continuation?.id??crypto.randomUUID(),inventory=await this.inventory(keys,id,undefined,discoveryId,typeof creationReview==='object'?creationReview:continuation?.funding),coins=inventory.coins;
   if(intent.kind==='create'&&!coins.length){
    const e=inventory.evidence;throw Object.assign(Error(`Insufficient wallet funding. ${e.available} satoshis available; ${e.reserved} satoshis reserved. ${e.reservations.length?'Inspect Transaction recovery. Signed bytes and all reservations are retained.':'No funds found in the checked addresses.'}`),{details:{code:'creation-funding',...e},summary:e.reservations.length?`Saved transactions reserve ${e.reserved} satoshis needed to create this vault.`:'No usable funds found in the checked wallet addresses.'});
   }
@@ -316,7 +332,13 @@ export class QueueWallet {
  async advance(id:string,keys:WalletKey[],retry=false){
   let op=await this.get(id);if(op.owner.publicKey!==keys.find(k=>k.path==='receive'&&k.index===0)?.publicKey)throw Error('Resume with the original wallet');
   if(op.step!=='wallet-preparation'||!op.raw)throw Error('No signed preparation to continue');
-  op=await this.resume(id,keys);if(!['pending','confirmed'].includes(op.stage)||op.error)return op;
+  // Acknowledged self-sends already have immutable signed evidence. Recovery
+  // still reconciles uncertain submissions. The child must pass live quorum checks.
+  const acknowledged=op.stage==='pending'&&!op.error&&!op.submissionRecovery&&op.txid&&
+   this.acceptedPreparation===op.txid&&hashTransaction(hexToBin(op.raw))===op.txid;
+  if(!acknowledged)op=await this.resume(id,keys);
+  if(!['pending','confirmed'].includes(op.stage)||op.error)return op;
+  this.acceptedPreparation=undefined;
   const childId=id+':next';let child:Operation;
   // A crash between child and parent writes must recover the existing child.
   const existing=(await this.store.list()).find(o=>o.id===childId);
@@ -329,7 +351,11 @@ export class QueueWallet {
    // signing keys and self-send destination can fund this continuation.
    const scripts=new Set((op.reservations??op.sources).map(u=>u.lockingBytecode));
    const needed=keys.filter(k=>k.publicKey===op.owner.publicKey||scripts.has(binToHex(q.ownerScript(hexToBin(k.publicKey)))));
-   child=await this.prepare(op.intent,needed,undefined,{id:childId,parent:id,completed:(op.completed??0)+1,spentFees:(BigInt(op.spentFees??'0')+BigInt(op.plan.fee!)).toString()});
+   // Plan from the acknowledged self-send and the untouched part of the
+   // accepted quote. Neither is evidence of current spendability.
+   const spent=new Set(op.sources.map(outpoint));
+   const funding=acknowledged?{...op,reservations:op.reservations?.filter(u=>!spent.has(outpoint(u)))}:undefined;
+   child=await this.prepare(op.intent,needed,undefined,{id:childId,parent:id,funding,completed:(op.completed??0)+1,spentFees:(BigInt(op.spentFees??'0')+BigInt(op.plan.fee!)).toString()});
   }
   op.next=child.id;await this.store.save(op);
   // Any changed policy, inputs, or costs requires renewed consent. Normal
@@ -371,14 +397,16 @@ export class QueueWallet {
   op.verifiedAt=undefined;await this.store.save(op);
   try{
    if(op.recovery)await this.checkRecoveryTarget(op);
-   const clock=await this.verifySelection(op);
-   const {tip,height}=evidence;
-   if(tip&&height!==undefined&&clock.hash!==tip){
-    const movement=await this.provider.session(()=>this.provider.classifyTipChange({hash:tip,height}),clock.peer);
-    if(movement!=='extension')throw Error('Blockchain reorganized; prepare and review again');
-   }
-   if(clock.feeRate!==op.rate)throw Error('Fee policy changed; prepare and review again');
-   await this.finality(op,op.plan.request.transaction as Transaction,clock);
+   await this.withStableTip(async()=>{
+    const clock=await this.verifySelection(op);
+    const {tip,height}=evidence;
+    if(tip&&height!==undefined&&clock.hash!==tip){
+     const movement=await this.provider.session(()=>this.provider.classifyTipChange({hash:tip,height}),clock.peer);
+     if(movement!=='extension')throw Error('Blockchain reorganized; prepare and review again');
+    }
+    if(clock.feeRate!==op.rate)throw Error('Fee policy changed; prepare and review again');
+    await this.finality(op,op.plan.request.transaction as Transaction,clock);
+   });
    op.verifiedAt=Date.now();const authorizedAt=performance.now();await this.store.save(op);evidence.authorizedAt=authorizedAt;return op;
   }catch(e){this.reviewed.delete(id);throw e;}
  }
@@ -414,6 +442,15 @@ export class QueueWallet {
   }catch(e){op.error='Returned signed bytes retained; validation failed: '+String(e);await this.store.save(op);this.reviewed.delete(id);throw e;}
  }
 
+ private async withStableTip(check:()=>Promise<void>){
+  for(let attempt=0;;attempt++){
+   try{return await check();}
+   catch(error){
+    if(!(error instanceof ChainExtension)||attempt>=2)throw error;
+    this.provider.onVerificationProgress?.(error.message);
+   }
+  }
+ }
  /** Same maturity rule at the approval and broadcast boundaries. The source
   * transaction/confirmation evidence in clock agrees across independent peers. */
  private async finality(op:Operation,tx:Transaction,clock:Awaited<ReturnType<typeof verifyCoinsAcrossPeers>>,submit?:()=>Promise<void>){
@@ -421,14 +458,22 @@ export class QueueWallet {
   const relativeLock=(i:Transaction['inputs'][number])=>i.sequenceNumber<0x80000000&&(i.sequenceNumber&65535)>0;
   if(!submit&&!tx.inputs.some(relativeLock))return;
   await this.provider.session(async()=>{
-   const tip=await this.provider.tip();if(tip.hash!==clock.hash)throw Error('Tip changed before transaction submission');
+   const tip=await this.provider.tip();
+   if(tip.hash!==clock.hash){
+    if(await this.provider.classifyTipChange(clock)==='extension')throw new ChainExtension();
+    throw new ProviderVerificationError('conflict');
+   }
    for(const [i,input]of tx.inputs.entries())if(relativeLock(input)){
     const evidence=clock.ancestry?.find(row=>row[0]===op.sources[i]!.txid),height=Number(evidence?.[2]);
     if(!evidence?.[3]||height<1||(input.sequenceNumber&4194304)===0)throw Error('Relative maturity requires a confirmed allocation');
     const header=await this.provider.header(height);await this.provider.verifyHeaderChain(height,tip,new Map([[height,header.hash]]));
     const anchor=await this.provider.medianTime(height-1,header.parent);if(clock.mtp<anchor+(input.sequenceNumber&65535)*512)throw Error('Allocation became immature after a chain change');
    }
-   if((await this.provider.tip()).hash!==clock.hash)throw Error('Tip changed before transaction submission');
+   if(tx.inputs.some(relativeLock)){
+    const moved=await this.provider.classifyTipChange(clock);
+    if(moved==='extension')throw new ChainExtension();
+    if(moved==='reorg')throw new ProviderVerificationError('conflict');
+   }
    await submit?.();
   },clock.peer);
  }
@@ -437,12 +482,18 @@ export class QueueWallet {
   if(op.stage!=='signed'||op.submissionObserved)throw Error('Inspect the saved transaction status before submitting');
   try{
    if(op.recovery)await this.checkRecoveryTarget(op);
-   const clock=await verifyCoinsAcrossPeers(this.provider,op.sources,true,undefined,{readFeeRate}),tx=decodeTransaction(hexToBin(op.raw));if(typeof tx==='string')throw Error(tx);
-   if(clock.feeRate===undefined||clock.feeRate>op.rate)throw Error('Relay fee policy increased after signing; signed bytes and reservations retained. Inspect recovery before requesting another transaction');
-   await this.finality(op,tx,clock,async()=>{
-    const sent=await this.provider.sendRawTransaction(op.raw!);if(sent!==op.txid)throw Error('Broadcast identity mismatch');
+   const raw=op.raw;
+   if(hashTransaction(hexToBin(raw))!==op.txid)throw Error('Saved signed transaction identity mismatch');
+   await this.withStableTip(async()=>{
+    const clock=await verifyCoinsAcrossPeers(this.provider,op.sources,true,undefined,{readFeeRate}),tx=decodeTransaction(hexToBin(raw));if(typeof tx==='string')throw Error(tx);
+    if(clock.feeRate===undefined||clock.feeRate>op.rate)throw Error('Relay fee policy increased after signing; signed bytes and reservations retained. Inspect recovery before requesting another transaction');
+    await this.finality(op,tx,clock,async()=>{
+     const sent=await this.provider.sendRawTransaction(raw,clock);if(sent!==op.txid)throw Error('Broadcast identity mismatch');
+    });
    });
-   op.stage='pending';op.error=undefined;op.submissionRecovery=undefined;await this.store.save(op);return op;
+   op.stage='pending';op.error=undefined;op.submissionRecovery=undefined;await this.store.save(op);
+   if(op.step==='wallet-preparation')this.acceptedPreparation=op.txid;
+   return op;
   }catch(e){op.error='Signed bytes retained: '+String(e);await this.store.save(op);throw e;}
  }
  private observationScript(op:Operation,tx:Transaction){

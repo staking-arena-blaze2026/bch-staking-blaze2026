@@ -1,11 +1,12 @@
+import {verifyScripts} from './verified-scripts.js';
 import {tickContext,matureCoinbase,matureSequence,transactionFinal} from './consensus-clock.js';
-import {createVirtualMachineBch2026,decodeTransaction,hexToBin} from '@bitauth/libauth';
+import {decodeTransaction,hexToBin} from '@bitauth/libauth';
 import type {ElectrumCore,Header} from './electrum-core.js';
 import {utxo} from './arena-core.js';
 import type {KeeperClock} from './keeper-core.js';
 
 /** Bounded, session-local ancestry validation. Providers attest mempool presence, never finality.
- * Confirmed boundaries retain ElectrumCore's Merkle/header checks. No cached trust crosses sessions.
+ * Only linked confirmed boundaries and exact VM results survive sessions.
  * BCHN has no ancestor-count policy limit; these are application resource limits.
  */
 export function ancestryVerifier(p:ElectrumCore,clock:KeeperClock,tip?:Header){
@@ -23,7 +24,7 @@ export function ancestryVerifier(p:ElectrumCore,clock:KeeperClock,tip?:Header){
   if(visiting.size>=256)throw Error('Unconfirmed ancestry exceeds application depth limit (256)');
   visiting.add(id);
   const ticks=await getContext();
-  const tx=await p.transactionStatus(id,observed,tip);
+  const tx=await p.transactionStatus(id,observed,tip,historyFor);
   if(tx.confirmations>0){checked.set(id,tx);visiting.delete(id);return tx;}
   if(++count>256||(bytes+=tx.hex.length/2)>4_000_000)throw Error('Unconfirmed ancestry exceeds application validation budget');
   const decoded=decodeTransaction(hexToBin(tx.hex));if(typeof decoded==='string')throw Error(decoded);
@@ -33,7 +34,15 @@ export function ancestryVerifier(p:ElectrumCore,clock:KeeperClock,tip?:Header){
    const outpoint=input.txid+':'+input.vout;
    if(spends.has(outpoint)&&spends.get(outpoint)!==id)throw Error('Conflicting unconfirmed ancestry');
    spends.set(outpoint,id);
-   const parent=await load(input.txid),source=utxo(parent,input.vout);
+   // Preparation inputs usually terminate at already proven wallet outputs.
+   // Keep them in the peer comparison and budget without walking history again.
+   let parent=checked.get(input.txid);
+   if(!parent&&tip&&!visiting.has(input.txid)&&checked.size+visiting.size<1024){
+    parent=await p.confirmedSource?.(input.txid,tip);
+    if(parent)checked.set(input.txid,parent);
+   }
+   parent??=await load(input.txid);
+   const source=utxo(parent,input.vout);
    if(parent.vin.length===1&&parent.vin[0].vout===0xffffffff&&/^0+$/.test(parent.vin[0].txid)&&!matureCoinbase(parent.height,ticks))throw Error('Immature coinbase ancestor');
    // Relative locks against unconfirmed outputs cannot have matured. Absolute time/height
    // locks and confirmed relative locks remain subject to node policy at broadcast.
@@ -54,7 +63,7 @@ export function ancestryVerifier(p:ElectrumCore,clock:KeeperClock,tip?:Header){
    }
    sources.push({valueSatoshis:source.satoshis,lockingBytecode:hexToBin(source.lockingBytecode!),...(source.token?{token:{category:hexToBin(source.token.category),amount:source.token.amount,...(source.token.nft?{nft:{capability:source.token.nft.capability,commitment:hexToBin(source.token.nft.commitment)}}:{})}}:{})});
   }
-  const valid=createVirtualMachineBch2026().verify({transaction:decoded,sourceOutputs:sources});
+  const valid=verifyScripts(decoded,sources);
   if(valid!==true)throw Error('Invalid unconfirmed ancestor (scripts/tokens/value): '+valid);
   checked.set(id,tx);visiting.delete(id);return tx;
  };

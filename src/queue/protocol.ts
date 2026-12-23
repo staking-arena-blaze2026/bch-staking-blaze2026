@@ -1,7 +1,8 @@
+import {verifyScripts} from '../verified-scripts.js';
 import {BchFundingError,TokenFundingError} from './funding.js';
 import {Buffer} from '../bytes.js';
 import {Contract,Network,TransactionBuilder,type NetworkProvider,type SpendableUtxo,type SignatureTemplate,type Unlocker} from 'cashscript';
-import {binToHex,hash160,hexToBin,decodeTransaction,createVirtualMachineBch2026,type Transaction} from '@bitauth/libauth';
+import {binToHex,hash160,hexToBin,decodeTransaction,type Transaction} from '@bitauth/libauth';
 import Arena from '../../artifacts/queue/Global.json' with {type:'json'};
 import Node from '../../artifacts/queue/Node.json' with {type:'json'};
 import Root from '../../artifacts/queue/Root.json' with {type:'json'};
@@ -58,7 +59,7 @@ export function priced(make:(fee:bigint)=>TransactionBuilder,sources:SpendableUt
  for(let i=0;i<6;i++){const builder=make(fee),next=builder.getTransactionSize()*satPerByte;if(next===fee){const failure=fundingFailures.get(builder);if(failure)throw failure;const raw=builder.build(),tx=decodeTransaction(hexToBin(raw));if(typeof tx==='string')throw Error(tx);const actual=sources.reduce((n,u)=>n+u.satoshis,0n)-tx.outputs.reduce((n,o)=>n+o.valueSatoshis,0n);if(actual<fee||actual>fee+maxFeeSurplus)throw Error('Fee conservation failure');return {builder,raw,fee:actual,bytes:Number(builder.getTransactionSize()),sources};}fee=next;}
  throw Error('Signed fee did not converge');
 }
-export function verify(plan:{raw:string;sources:SpendableUtxo[]}){const tx=decodeTransaction(hexToBin(plan.raw));if(typeof tx==='string')throw Error(tx);const result=createVirtualMachineBch2026().verify({transaction:tx,sourceOutputs:plan.sources.map(source)});if(result!==true)throw Error(String(result));return tx;}
+export function verify(plan:{raw:string;sources:SpendableUtxo[]}){const tx=decodeTransaction(hexToBin(plan.raw));if(typeof tx==='string')throw Error(tx);const result=verifyScripts(tx,plan.sources.map(source));if(result!==true)throw Error(String(result));return tx;}
 type Listing={cost:bigint;add:(b:TransactionBuilder,c:Context)=>void};
 function genesisOutputs(builder:TransactionBuilder,c:Context,s:State,listing?:Listing){
  builder.addOutput(stateOutput(c,s)).addOutput({to:root(c).tokenAddress,amount:CARRIER,token:nft(queueCategory(c.identity),Uint8Array.of(0),'minting')});
