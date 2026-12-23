@@ -1,7 +1,7 @@
 {
   "network": "mainnet",
   "financialAuthority": false,
-  "updatedAt": "2026-12-23T16:32:04.990Z",
+  "updatedAt": "2026-12-23T21:29:30.591Z",
   "total": 7,
   "vaults": [
     {
@@ -25,13 +25,13 @@
         "network": "mainnet",
         "vaultId": "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408",
         "waiting": 0,
-        "updatedAt": "2026-12-23T16:32:04.830Z"
+        "updatedAt": "2026-12-23T21:29:29.897Z"
       },
       "rewardSnapshot": {
         "network": "mainnet",
         "vaultId": "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408",
         "remaining": "0",
-        "updatedAt": "2026-12-23T16:32:04.681Z",
+        "updatedAt": "2026-12-23T21:29:29.418Z",
         "schedule": {
           "available": "0",
           "nextRelease": null
@@ -59,13 +59,13 @@
         "network": "mainnet",
         "vaultId": "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623",
         "waiting": 1,
-        "updatedAt": "2026-12-23T16:32:04.826Z"
+        "updatedAt": "2026-12-23T21:29:29.913Z"
       },
       "rewardSnapshot": {
         "network": "mainnet",
         "vaultId": "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623",
         "remaining": "20000",
-        "updatedAt": "2026-12-23T16:32:04.688Z",
+        "updatedAt": "2026-12-23T21:29:29.397Z",
         "schedule": {
           "available": "20000",
           "nextRelease": null
@@ -93,13 +93,13 @@
         "network": "mainnet",
         "vaultId": "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375",
         "waiting": 0,
-        "updatedAt": "2026-12-23T16:32:04.939Z"
+        "updatedAt": "2026-12-23T21:29:30.362Z"
       },
       "rewardSnapshot": {
         "network": "mainnet",
         "vaultId": "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375",
         "remaining": "6000",
-        "updatedAt": "2026-12-23T16:32:04.752Z",
+        "updatedAt": "2026-12-23T21:29:29.645Z",
         "schedule": {
           "available": "6000",
           "nextRelease": null
@@ -127,13 +127,13 @@
         "network": "mainnet",
         "vaultId": "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712",
         "waiting": 0,
-        "updatedAt": "2026-12-23T16:32:04.935Z"
+        "updatedAt": "2026-12-23T21:29:30.368Z"
       },
       "rewardSnapshot": {
         "network": "mainnet",
         "vaultId": "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712",
         "remaining": "1000",
-        "updatedAt": "2026-12-23T16:32:04.759Z",
+        "updatedAt": "2026-12-23T21:29:29.662Z",
         "schedule": {
           "available": "1000",
           "nextRelease": null
@@ -161,13 +161,13 @@
         "network": "mainnet",
         "vaultId": "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed",
         "waiting": 1,
-        "updatedAt": "2026-12-23T16:32:04.821Z"
+        "updatedAt": "2026-12-23T21:29:29.906Z"
       },
       "rewardSnapshot": {
         "network": "mainnet",
         "vaultId": "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed",
         "remaining": "100000",
-        "updatedAt": "2026-12-23T16:32:04.696Z",
+        "updatedAt": "2026-12-23T21:29:29.412Z",
         "schedule": {
           "available": "100000",
           "nextRelease": null
@@ -195,13 +195,13 @@
         "network": "mainnet",
         "vaultId": "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c",
         "waiting": 1,
-        "updatedAt": "2026-12-23T16:32:04.944Z"
+        "updatedAt": "2026-12-23T21:29:30.376Z"
       },
       "rewardSnapshot": {
         "network": "mainnet",
         "vaultId": "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c",
         "remaining": "12000",
-        "updatedAt": "2026-12-23T16:32:04.763Z",
+        "updatedAt": "2026-12-23T21:29:29.667Z",
         "schedule": {
           "available": "12000",
           "nextRelease": null
@@ -229,13 +229,13 @@
         "network": "mainnet",
         "vaultId": "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5",
         "waiting": 0,
-        "updatedAt": "2026-12-23T16:32:04.834Z"
+        "updatedAt": "2026-12-23T21:29:29.919Z"
       },
       "rewardSnapshot": {
         "network": "mainnet",
         "vaultId": "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5",
         "remaining": "0",
-        "updatedAt": "2026-12-23T16:32:04.692Z",
+        "updatedAt": "2026-12-23T21:29:29.406Z",
         "schedule": {
           "available": "0",
           "nextRelease": null
@@ -244,9 +244,7 @@
     }
   ],
   "pages": [],
-  "online": 1,
+  "online": 2,
   "pending": {},
-  "errors": [
-    "Error: wss://bch.loping.net:50004: Error: Electrum WSS connection failed"
-  ]
+  "errors": []
 }
