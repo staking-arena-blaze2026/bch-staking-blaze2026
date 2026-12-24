@@ -3,7 +3,7 @@ import type {WalletPlan} from '../../src/transactions-core';
 import type {V3Network} from '../../src/v3/network';
 import type {Asset} from '../../src/v2/model';
 import {assetAmount,tokenAsset} from './assetAmounts';
-import {fetchTokenMetadata} from './tokenMetadata';
+import {currentTokenMetadata,type TokenMetadata} from './tokenMetadata';
 
 export interface ReviewAmount {label:string;asset:Asset;raw:bigint}
 type Request=WalletPlan['request'];
@@ -15,15 +15,21 @@ function outputAmounts(request:Request):ReviewAmount[]{
  });
 }
 
-export async function loadWalletAmountReview(network:V3Network,preview:Request,amounts:ReviewAmount[]=[]){
+export function loadWalletAmountReview(network:V3Network,preview:Request,amounts:ReviewAmount[]=[],lookup?:(category:string)=>TokenMetadata|undefined){
  const categories=[...new Set([...amounts,...outputAmounts(preview)].flatMap(({asset})=>asset.kind==='token'?[asset.category]:[]))];
- const metadata=new Map(await Promise.all(categories.map(async category=>[category,await fetchTokenMetadata(network,category)] as const)));
+ const metadata=new Map(categories.map(category=>[category,lookup?lookup(category):currentTokenMetadata(network,category)] as const));
  // The final description uses the authorized outputs. No asynchronous lookup
  // happens after the wallet's freshness and session checks.
  return (request:Request,title:string)=>{
   const items=[...amounts,...outputAmounts(request)];
   if(!items.length)return {request,label:undefined};
-  const lines=items.map(({label,asset,raw})=>`${label} ${assetAmount(asset,raw,asset.kind==='token'?metadata.get(asset.category):undefined)}`);
+  const lines=items.map(({label,asset,raw})=>{
+   const info=asset.kind==='token'?metadata.get(asset.category):undefined;
+   // Legacy requests have no form snapshot. Include their exact raw amount
+   // even when a token has resolved since the request was submitted.
+   const units=!lookup&&info?.decimals!==undefined?` (${raw} raw units)`:'';
+   return `${label} ${assetAmount(asset,raw,info)}${units}`;
+  });
   const label=[title,...lines].join(' · ');
   return {request:{...request,userPrompt:label},label};
  };

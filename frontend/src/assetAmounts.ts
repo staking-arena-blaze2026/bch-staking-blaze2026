@@ -1,5 +1,5 @@
 import type {Asset} from '../../src/v2/model';
-import {tokenTicker,type TokenMetadata} from './tokenMetadata';
+import {tokenPrecision,tokenTicker,type TokenMetadata} from './tokenMetadata';
 
 export function bch(sats: string | bigint | number) {
   const value = BigInt(sats), sign = value < 0n ? '-' : '', absolute = value < 0n ? -value : value;
@@ -10,13 +10,18 @@ export const bchAsset={kind:'bch'} as const;
 export const tokenAsset=(category:string)=>({kind:'token',category} as const);
 export const categoryAsset=(category:string):Asset=>category==='0'.repeat(64)?bchAsset:tokenAsset(category);
 
+export const rawUnitsNotice='Token precision unavailable. Amounts are expressed in raw token units.';
+export function rawUnits(asset:Asset,metadata?:TokenMetadata){
+ return asset.kind==='token'&&tokenPrecision(metadata)===undefined;
+}
+
 export function assetLabel(asset:Asset,metadata?:TokenMetadata):string {
  return asset.kind==='bch'?'BCH':tokenTicker(asset.category,metadata);
 }
 
 export function assetQuantity(asset:Asset,raw:bigint,metadata?:TokenMetadata):string {
  if(asset.kind==='bch')return bch(raw);
- const decimals=metadata?.decimals;
+ const decimals=tokenPrecision(metadata);
  if(!decimals)return raw.toString();
  const digits=(raw<0n?-raw:raw).toString().padStart(decimals+1,'0');
  const whole=digits.slice(0,-decimals),fraction=digits.slice(-decimals).replace(/0+$/,'');
@@ -26,7 +31,7 @@ export function assetQuantity(asset:Asset,raw:bigint,metadata?:TokenMetadata):st
 export function assetAmount(asset:Asset,raw:bigint,metadata?:TokenMetadata):string {
  const label=assetLabel(asset,metadata);
  if(asset.kind==='bch')return assetQuantity(asset,raw)+' BCH';
- if(metadata?.decimals===undefined)return `${raw} raw units of ${label}`;
+ if(tokenPrecision(metadata)===undefined)return `${raw} raw units of ${label}`;
  return assetQuantity(asset,raw,metadata)+' '+label;
 }
 
@@ -36,25 +41,25 @@ export function assetInputUnits(asset:Asset,text:string,metadata?:TokenMetadata)
   const [whole,fraction='']=text.split('.');
   return BigInt(whole)*100000000n+BigInt(fraction.padEnd(8,'0'));
  }
- if(metadata?.decimals===undefined||!/^\d{1,30}$/.test(text))return null;
+ if(!/^\d{1,30}$/.test(text))return null;
  const whole=BigInt(text);
- return whole>0n?whole*10n**BigInt(metadata.decimals):null;
+ return whole>0n?whole*10n**BigInt(tokenPrecision(metadata)??0):null;
 }
 
 export function amountInputError(asset:Asset,metadata?:TokenMetadata):string {
  if(asset.kind==='bch')return 'Enter a BCH amount with up to 8 decimal places.';
- return metadata?.decimals===undefined?'Token precision unavailable from BCMR. A token amount cannot be entered yet.':`Enter a positive whole number of ${assetLabel(asset,metadata)}.`;
+ return tokenPrecision(metadata)===undefined?'Enter a positive integer in raw token units.':`Enter a positive whole number of ${assetLabel(asset,metadata)}.`;
 }
 
 export function tokenBounds(min:bigint,max:bigint,metadata?:TokenMetadata) {
- if(metadata?.decimals===undefined)return;
- const scale=10n**BigInt(metadata.decimals);
+ const scale=10n**BigInt(tokenPrecision(metadata)??0);
  return {first:(min+scale-1n)/scale,last:max/scale};
 }
 
 export function wholeTokenRange(asset:Asset,min:bigint,max:bigint,metadata?:TokenMetadata):string {
  const bounds=tokenBounds(min,max,metadata);
- if(asset.kind==='bch'||!bounds)return '';
+ if(asset.kind==='bch')return '';
+ if(tokenPrecision(metadata)===undefined)return `Enter ${min} to ${max} raw units.`;
  const {first,last}=bounds;
  const label=assetLabel(asset,metadata);
  if(last<first)return `No whole ${label} amount fits the vault limits (${assetAmount(asset,min,metadata)} to ${assetAmount(asset,max,metadata)}).`;

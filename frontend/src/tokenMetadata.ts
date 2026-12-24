@@ -9,7 +9,12 @@ export interface TokenMetadata {
  symbol?:string;
  decimals?:number;
 }
-const cache = new Map<string,{lookup:Promise<TokenMetadata|undefined>;retryAfter?:number}>();
+export function tokenPrecision(metadata?:TokenMetadata){
+ const value=metadata?.decimals;
+ return typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=18?value:undefined;
+}
+
+const cache = new Map<string,{lookup:Promise<TokenMetadata|undefined>;value?:TokenMetadata;retryAfter?:number}>();
 export const tokenMetadataRetryMs=60_000;
 
 function displayText(value:unknown):string|undefined {
@@ -26,7 +31,7 @@ export function fetchTokenMetadata(network:V3Network,category:string):Promise<To
  if(existing&&(existing.retryAfter===undefined||existing.retryAfter>Date.now()))return existing.lookup;
 
  // Registry labels are display metadata. The category and amounts come from vault state.
- const entry={lookup:Promise.resolve(undefined) as Promise<TokenMetadata|undefined>,retryAfter:undefined as number|undefined};
+ const entry={value:undefined as TokenMetadata|undefined,lookup:Promise.resolve(undefined) as Promise<TokenMetadata|undefined>,retryAfter:undefined as number|undefined};
  entry.lookup=Promise.resolve().then(()=>fetch(`${indexers[network]}/${category}/`,{
   signal:AbortSignal.timeout(5000),credentials:'omit',referrerPolicy:'no-referrer',
  })).then(async response=>{
@@ -34,16 +39,20 @@ export function fetchTokenMetadata(network:V3Network,category:string):Promise<To
   const metadata=await response.json();
   if(metadata?.token?.category!==category)return;
   const name=displayText(metadata.name),symbol=displayText(metadata.token.symbol);
-  const precision:unknown=metadata.token.decimals;
-  const decimals=precision===undefined&&symbol?0:
-   typeof precision==='number'&&Number.isInteger(precision)&&precision>=0&&precision<=18?precision:undefined;
+  const decimals=tokenPrecision(metadata.token);
   if(name||symbol||decimals!==undefined)return {name,symbol,decimals};
  }).catch(()=>undefined).then(metadata=>{
+  entry.value=metadata;
   if(metadata?.decimals===undefined)entry.retryAfter=Date.now()+tokenMetadataRetryMs;
   return metadata;
  });
  cache.set(key,entry);
  return entry.lookup;
+}
+
+export function currentTokenMetadata(network:V3Network,category:string){
+ void fetchTokenMetadata(network,category);
+ return cache.get(network+':'+category.toLowerCase())?.value;
 }
 
 export const tokenTicker=(category:string,metadata?:TokenMetadata)=>metadata?.symbol??`CashToken ${category.slice(0,8)}…${category.slice(-8)}`;

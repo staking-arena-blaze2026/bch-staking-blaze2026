@@ -59,7 +59,7 @@ function VaultDetails({vault:v,data,stale,now}:{vault:Vault;data:Envelope;stale:
 }
 function OfferForm({vault:v,tip,stale,now,network}:{vault:Vault;network:Envelope['chain'];tip:Envelope['tip'];stale:boolean;now:number}) {
   const wallet=useWalletTransactions();
-  const asset=tokenAsset(v.config.stakingCategory),{assetAmount,assetLabel,metadata,priority}=useAssetAmounts(network,[asset]);
+  const asset=tokenAsset(v.config.stakingCategory),{assetAmount,assetLabel,pinAmount,inputLabel,notice,metadata,priority}=useAssetAmounts(network,[asset]);
   const [funding,setFunding]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false);
   async function submit() {
     if(!wallet || busy || !result.terms || result.commitment===undefined || !registrationAllowed(v,tip,stale)) return;
@@ -79,7 +79,7 @@ function OfferForm({vault:v,tip,stale,now,network}:{vault:Vault;network:Envelope
   const result=offerPreview(s,t,r,w,v,metadata(asset)),touched=!!(s||t||r||w);
   return <><a className="back-link" href={vaultHref(v.category)}>← Vault details</a><div className="page-title"><div><p className="eyebrow">STAKER</p><h1>Make an Offer</h1><p>Plan your terms for vault {short(v.category)}.</p></div></div><PreviewNote/>
     <form className="form-panel" onSubmit={e=>e.preventDefault()}><div className="form-grid">
-      <label>Stake amount S<input inputMode="numeric" maxLength={30} placeholder="e.g. 3000" value={s} onChange={e=>setS(e.target.value)}/><small>Whole {assetLabel(asset)}</small></label>
+      <label>Stake amount S<input inputMode="numeric" maxLength={30} placeholder="e.g. 3000" value={s} onChange={e=>{pinAmount(asset,e.target.value);setS(e.target.value);}}/><small>{notice(asset)?'raw units':'Whole '+inputLabel(asset)}</small>{notice(asset)&&<small>{notice(asset)}</small>}</label>
       <label>Lock duration T<input inputMode="numeric" maxLength={2} placeholder={`1–${v.config.periods}`} value={t} onChange={e=>setT(e.target.value)}/><small>Whole periods per winning allocation</small></label>
       <label>Reward requested R (BCH)<input inputMode="decimal" maxLength={25} placeholder="e.g. 0.00001000" value={r} onChange={e=>setR(e.target.value)}/><small>Per winning period · maximum {bch(v.config.cap)} BCH</small></label>
       <label>Maximum wins W<input inputMode="numeric" maxLength={2} placeholder={`1–${v.config.periods}`} value={w} onChange={e=>setW(e.target.value)}/><small>Stake is committed upfront for every possible win</small></label>

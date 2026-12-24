@@ -1,7 +1,7 @@
 import {releaseCount} from '../../src/v3/model';
 import type {WalletTransactions} from './walletTransactions';
 
-export type WalletRequestCheck=(()=>void)&{readonly startedAt?:number};
+export type WalletRequestCheck=(()=>void)&{readonly startedAt?:number;tokenMetadata?:(category:string)=>import('./tokenMetadata').TokenMetadata|undefined};
 export const WALLET_REQUEST_MS = 90_000;
 const reviewAgain = () => Error('Wallet request changed. Review the current terms and continue again.');
 

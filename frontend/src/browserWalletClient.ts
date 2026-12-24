@@ -193,7 +193,7 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
     if(result.quote&&!result.approved){
      window.dispatchEvent(new CustomEvent('arena-queue-review',{detail:result}));
      progress('Waiting for your confirmation');
-     const proceed=await measure('user-confirmation',()=>confirmPreparation(result.quote,signing.signal,approval,result.spentFees??'0'));guard();
+     const proceed=await measure('user-confirmation',()=>confirmPreparation(result.quote,signing.signal,approval,result.spentFees??'0',requestCheck?.tokenMetadata));guard();
      if(!proceed){await queueCall({operation:'discard',id:result.id});result.stage='discarded';throw Error(result.recovery?'Old request resolution cancelled. No new transaction was signed or broadcast.':'Vault creation cancelled. No new transaction was signed or broadcast.');}
      result=await queueCall({operation:'confirm',id:result.id});guard();total=approval+result.quote.approvals;
     }
@@ -205,7 +205,7 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
      stakingAsset:categoryAsset(queueIntent.parameters.stakingCategory),rewardAsset:categoryAsset(queueIntent.parameters.rewardCategory),
      cap:queueIntent.parameters.cap,periods:queueIntent.parameters.releases,
     }):[];
-    const describe=await loadWalletAmountReview(activeNetwork,result.plan.request,amounts);
+    const describe=await loadWalletAmountReview(activeNetwork,result.plan.request,amounts,requestCheck?.tokenMetadata);
     guard();
     progress('Checking wallet inputs and current fee policy before approval…');
     let authorized;try{authorized=await measure('signing-authorization',()=>queueCall({operation:'authorize',id:result.id}));}catch(error){

@@ -22,19 +22,19 @@ it('keeps the existing BCH precision',()=>{
  expect(assetAmount(bchAsset,1n)).toBe('0.00000001 BCH');
 });
 
-it('uses the BCMR default for a matching token record and isolates cached lookups by network',async()=>{
+it('keeps missing precision distinct from zero and isolates cached lookups by network',async()=>{
  const fetch=vi.fn(async (url:string)=>new Response(JSON.stringify({
   name:'Token',token:{category,symbol:'TOK',...(url.includes('chipnet')?{decimals:6}:{})},
  })));
  vi.stubGlobal('fetch',fetch);
  const main=fetchTokenMetadata('mainnet',category);
  expect(fetchTokenMetadata('mainnet',category.toUpperCase())).toBe(main);
- expect(await main).toMatchObject({decimals:0,symbol:'TOK'});
+ expect(await main).toMatchObject({decimals:undefined,symbol:'TOK'});
  expect(await fetchTokenMetadata('chipnet',category)).toMatchObject({decimals:6});
  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
-it('labels unresolved amounts and prevents input when metadata is unavailable or malformed',async()=>{
+it('labels unresolved amounts and accepts raw input when metadata is unavailable or malformed',async()=>{
  const missing='af'.repeat(32),invalid='ad'.repeat(32),mismatched='ac'.repeat(32);
  vi.stubGlobal('fetch',vi.fn(async (url:string)=>{
   if(url.includes(missing))throw Error('Network unavailable');
@@ -45,8 +45,12 @@ it('labels unresolved amounts and prevents input when metadata is unavailable or
  const metadata=await fetchTokenMetadata('mainnet',invalid);
  expect(metadata?.decimals).toBeUndefined();
  expect(assetAmount(tokenAsset(invalid),1000000n,metadata)).toBe('1000000 raw units of BAD');
- expect(assetInputUnits(tokenAsset(invalid),'1',metadata)).toBeNull();
- expect(assetInputUnits(asset,'1')).toBeNull();
+ expect(assetInputUnits(tokenAsset(invalid),'1',metadata)).toBe(1n);
+ for(const decimals of [undefined,-1,1.5,NaN,19,Infinity]){
+  expect(assetInputUnits(asset,'9007199254740993',{decimals})).toBe(9007199254740993n);
+  expect(assetAmount(asset,123n,{decimals})).toContain('123 raw units');
+  for(const text of ['','0','-1','1.2','1e2'])expect(assetInputUnits(asset,text,{decimals})).toBeNull();
+ }
  expect(await fetchTokenMetadata('regtest',category)).toBeUndefined();
 });
 
@@ -80,7 +84,10 @@ it('uses the exact fractional transaction output in a review while preserving si
  vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({token:{category,symbol:'TOK',decimals:18}}))));
  const transaction={version:2,locktime:0,inputs:[],outputs:[{valueSatoshis:1200n,lockingBytecode:new Uint8Array(),token}]};
  const original={transaction,sourceOutputs:[],broadcast:false,userPrompt:'Original'};
- const describe=await loadWalletAmountReview('mainnet',original);
+ const raw=loadWalletAmountReview('mainnet',original);
+ await fetchTokenMetadata('mainnet',category);
+ expect(raw(original,'Review').label).toContain('1000000000000000001 raw units');
+ const describe=loadWalletAmountReview('mainnet',original);
  const review=describe(original,'Review payment');
  expect(review.label).toContain('1.000000000000000001 TOK');
  expect(review.request.transaction).toBe(transaction);

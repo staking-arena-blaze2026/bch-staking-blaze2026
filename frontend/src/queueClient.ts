@@ -1,3 +1,4 @@
+import {preserveSignature} from '../../src/queue/browser-store';
 import {activeNetwork,networkLeaving} from './activeNetwork';
 import type {CatalogObservation} from '../../src/queue/catalog';
 import type {WalletKey} from '../../src/transactions-core';
@@ -40,15 +41,16 @@ function stackFrames(stack?:string) {
 }
 
 function client(readOnly:boolean, channel:string):Client {
- const failure=(category:string,description:string,frames?:string)=>new WorkerFailure(category,
-  `Queue ${channel} worker ${description}${readOnly?'':'; reconcile saved operations before retrying'}`,frames);
+ let started=false;
+ const failure=(category:string,description:string,frames?:string)=>new WorkerFailure(started?category:'startup',
+  `Queue ${channel} worker ${description}${readOnly||!started?'':'; reconcile saved operations before retrying'}`,frames);
  let worker:Worker;
  try {
   worker=new Worker(new URL('./queue.worker.ts',import.meta.url),{type:'module',name:readOnly?`${activeNetwork}:${channel}:read`:`${activeNetwork}:wallet`});
  } catch(error) {
   throw failure('startup','could not be created',error instanceof Error?stackFrames(error.stack):undefined);
  }
- let resolveReady!:()=>void,rejectReady!:(e:Error)=>void,started=false;
+ let resolveReady!:()=>void,rejectReady!:(e:Error)=>void;
  const ready=new Promise<void>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
  void ready.catch(()=>{});
  const c:Client={worker,ready,pending:new Map(),active:0,close};
@@ -192,13 +194,29 @@ export async function queueCall(intent:Record<string,unknown>,keys:WalletKey[]=[
    signal?.removeEventListener('abort',supersede);
   }
  }
- try {
-  const c=networkLeaving&&retaining?(retention??=client(false,'wallet')):(financial??=client(false,'wallet'));
-  // Financial RPCs are single-attempt. The durable journal drives reconciliation.
-  return await send(c,intent,keys,retaining);
- } catch(error) {
-  if(error instanceof WorkerFailure)diagnostic('wallet',operation,'worker failed',1,error);
-  throw error;
+ // Only failures before the ready handshake are safe to retry. Once a
+ // request may have reached the worker, recovery belongs to the journal.
+ const retrySignal=retaining?new AbortController().signal:networkReads.signal;
+ for(let attempt=0;;attempt++){
+  retrySignal.throwIfAborted();
+  try {
+   const c=networkLeaving&&retaining?(retention??=client(false,'wallet')):(financial??=client(false,'wallet'));
+   return await send(c,intent,keys,retaining);
+  } catch(error) {
+   if(!(error instanceof WorkerFailure))throw error;
+   const delay=error.category==='startup'?retryDelays[attempt]:undefined;
+   diagnostic('wallet',operation,delay===undefined?'worker failed':'retry scheduled',attempt+1,error);
+   if(delay===undefined){
+    if(operation==='retain'&&typeof intent.id==='string'&&typeof intent.raw==='string'){
+     try{await preserveSignature(activeNetwork,intent.id,intent.raw);}
+     catch{throw Error('Could not confirm storage of the signed response. Keep this page open and inspect wallet and transaction recovery before retrying.');}
+     throw Error('Signed response saved. Inspect transaction recovery before continuing.');
+    }
+    throw error;
+   }
+   retrySignal.throwIfAborted();
+   await waitToRetry(delay,retrySignal);
+  }
  }
 }
 

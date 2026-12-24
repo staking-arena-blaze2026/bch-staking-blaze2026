@@ -1,14 +1,15 @@
-import {categoryAsset} from './assetAmounts';
+import type {WalletRequestCheck} from './walletRequest';
+import {assetAmount as formatAmount,categoryAsset} from './assetAmounts';
 import {useAssetAmounts} from './useAssetAmounts';
 import {activeNetwork} from './activeNetwork';
 import {useEffect,useRef} from 'react';
 import type {CreationQuote} from '../../src/queue/preparation';
 export interface ActionCosts {fee:string;walletDebit:string}
 interface ChangedCosts {action:'insert'|'claim';previous:ActionCosts;updated:ActionCosts}
-export interface PreparationConfirmation {quote:CreationQuote|ChangedCosts;completed?:number;spentFees?:string;respond:(proceed:boolean)=>void}
+export interface PreparationConfirmation {tokenMetadata?:WalletRequestCheck['tokenMetadata'];quote:CreationQuote|ChangedCosts;completed?:number;spentFees?:string;respond:(proceed:boolean)=>void}
 /** Await a visible decision; no financial worker call occurs from the dialog. */
-export function confirmPreparation(quote:PreparationConfirmation['quote'],signal:AbortSignal,completed=0,spentFees='0'):Promise<boolean>{
- return new Promise(resolve=>{let done=false;const finish=(value:boolean)=>{if(done)return;done=true;signal.removeEventListener('abort',abort);window.dispatchEvent(new Event('arena-preparation-close'));resolve(value);};const abort=()=>finish(false);signal.addEventListener('abort',abort,{once:true});if(signal.aborted){abort();return;}window.dispatchEvent(new CustomEvent('arena-preparation-confirm',{detail:{quote,completed,spentFees,respond:finish}}));});
+export function confirmPreparation(quote:PreparationConfirmation['quote'],signal:AbortSignal,completed=0,spentFees='0',tokenMetadata?:PreparationConfirmation['tokenMetadata']):Promise<boolean>{
+ return new Promise(resolve=>{let done=false;const finish=(value:boolean)=>{if(done)return;done=true;signal.removeEventListener('abort',abort);window.dispatchEvent(new Event('arena-preparation-close'));resolve(value);};const abort=()=>finish(false);signal.addEventListener('abort',abort,{once:true});if(signal.aborted){abort();return;}window.dispatchEvent(new CustomEvent('arena-preparation-confirm',{detail:{tokenMetadata,quote,completed,spentFees,respond:finish}}));});
 }
 export function QueuePreparationDialog({request}:{request:PreparationConfirmation}){
  const ref=useRef<HTMLDialogElement>(null);useEffect(()=>{ref.current?.showModal();},[]);
@@ -41,7 +42,7 @@ export function QueuePreparationDialog({request}:{request:PreparationConfirmatio
   <p>These costs are estimates. Continuing checks the selected funds before wallet approval.</p>
   {completed>0&&<p>{completed} wallet approvals have already completed. The estimates below include {paid.toString()} satoshis in fees already paid.</p>}
   {n>0&&<><p>Staking Arena will prepare funding for the vault with {n===1?'a self-send':'two self-sends'} to your own wallet.</p><ul><li>Vault creation requires <strong>{completed?`${q.approvals} remaining wallet approvals (${completed+q.approvals} in total)`:`${q.approvals} wallet approvals instead of 1`}</strong>.</li><li>{n===1?'One approval prepares your wallet.':`${n} approvals prepare your wallet.`} The final approval creates your vault.</li><li>The extra {n===1?'transaction incurs':'transactions incur'} additional network fees.</li><li>The BCH sent back to your wallet remains yours. The self-send amount is not a fee.</li></ul></>}
-  <dl><dt>Expected blockchain transactions</dt><dd>{q.transactions+completed}</dd><dt>Expected wallet approvals</dt><dd>{q.approvals+completed}</dd><dt>Estimated additional fees</dt><dd>{extra.toString()} satoshis</dd><dt>Estimated atomic creation fee</dt><dd>{q.creationFee} satoshis</dd><dt>Estimated total network fees</dt><dd>{(BigInt(q.totalFee)+paid).toString()} satoshis</dd><dt>Reward reserve commitment</dt><dd>{assetAmount(categoryAsset(q.rewardCategory),BigInt(q.reserve))}</dd><dt>Expected total wallet BCH debit, including fees and covenant funding</dt><dd>{(BigInt(q.walletDebit)+paid).toString()} satoshis</dd></dl>
+  <dl><dt>Expected blockchain transactions</dt><dd>{q.transactions+completed}</dd><dt>Expected wallet approvals</dt><dd>{q.approvals+completed}</dd><dt>Estimated additional fees</dt><dd>{extra.toString()} satoshis</dd><dt>Estimated atomic creation fee</dt><dd>{q.creationFee} satoshis</dd><dt>Estimated total network fees</dt><dd>{(BigInt(q.totalFee)+paid).toString()} satoshis</dd><dt>Reward reserve commitment</dt><dd>{request.tokenMetadata?formatAmount(categoryAsset(q.rewardCategory),BigInt(q.reserve),request.tokenMetadata(q.rewardCategory)):assetAmount(categoryAsset(q.rewardCategory),BigInt(q.reserve))}</dd><dt>Expected total wallet BCH debit, including fees and covenant funding</dt><dd>{(BigInt(q.walletDebit)+paid).toString()} satoshis</dd></dl>
   <div className="wallet-dialog-actions"><button onClick={()=>request.respond(true)}>Continue with {q.approvals} {completed?'remaining ':''}{q.approvals===1?'approval':'approvals'}</button><button onClick={()=>request.respond(false)}>Cancel</button></div>
  </dialog>;
 }

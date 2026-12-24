@@ -20,6 +20,7 @@ it('reviews S×W deposit, refuses invalid/closed offers and displays wallet reje
  const wallet=client();vi.mocked(wallet.execute).mockRejectedValue(Error('Wallet rejected signing'));
  const vault={...fixture().vaults[0],config:{...fixture().vaults[0].config,epoch:Math.floor(Date.now()/1000)+3600,stakingCategory:asset,periods:2,cap:2000},offers:[]};
  const mounted=render(<WalletTransactionsContext.Provider value={wallet}><BrowserOfferForm vault={vault} tip={{...fixture().tip!,mtp:Math.floor(Date.now()/1000)}} stale={false}/></WalletTransactionsContext.Provider>);
+ await screen.findByText('Whole TOK');
  fill(/^Stake amount S/,'10');fill('Lock duration T','1');fill('Reward requested R (BCH)','0.00003000');fill('Maximum wins W','2');await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Check wallet balances'}));});fireEvent.click(screen.getByRole('checkbox'));expect(screen.getByRole('button',{name:'Review offer funding in wallet'})).toBeDisabled();
  fill('Reward requested R (BCH)','0.00001000');expect(await screen.findByText('20 TOK',{selector:'dd'})).toBeInTheDocument();
  const inventory=await wallet.inventory!();
@@ -69,7 +70,7 @@ it('uses verified category suggestions, preserves manual entry, hides BCH catego
  fill('Staking asset','bch');expect(screen.queryByLabelText(/^Staking asset category/)).not.toBeInTheDocument();expect(screen.getByRole('checkbox')).not.toBeChecked();
  expect(screen.getByRole('button',{name:'Review funding in wallet'})).toBeDisabled();
  fill('Reward asset','token');expect(screen.getByLabelText(/^Maximum reward per period/)).toHaveValue('');
- fill(/^Reward token category/,'b'.repeat(64));fill(/^Maximum reward per period/,'7');
+ fill(/^Reward token category/,'b'.repeat(64));await screen.findByLabelText(/^Maximum reward per period \(ALT\)/);fill(/^Maximum reward per period/,'7');
  expect(await screen.findByText('14 ALT',{selector:'dd'})).toBeInTheDocument();expect(screen.getByRole('alert')).toHaveTextContent('Insufficient reward CashTokens');
  fill(/^Reward token category/,asset);await waitFor(()=>expect(screen.queryByRole('alert')).not.toBeInTheDocument());
  fireEvent.click(screen.getByRole('checkbox'));expect(screen.getByRole('button',{name:'Review funding in wallet'})).toBeEnabled();expect(wallet.execute).not.toHaveBeenCalled();expect(wallet.v2).toHaveBeenCalledWith({operation:'list'});

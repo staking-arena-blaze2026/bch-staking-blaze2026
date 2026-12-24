@@ -45,19 +45,27 @@ it('permanently labels the minimum, rejects 1199 sats and accepts exactly 1200',
  fireEvent.change(field,{target:{value:'0.00001200'}});expect(screen.queryByRole('alert',{name:'cap error'})).toBeNull();expect(screen.getByRole('button',{name:'Create Vault'})).toBeEnabled();
  expect(screen.getByLabelText('Reward per release (min. 0.00001200 BCH)')).toHaveValue('0.00001200');
 });
-it('blocks token entry when precision cannot be resolved',async()=>{
- vi.stubGlobal('fetch',vi.fn(async()=>new Response(null,{status:404})));
+it('keeps entered raw amounts through late precision discovery and wallet preparation',async()=>{
+ const category='ab'.repeat(32);
+ let resolve!:(r:Response)=>void;
+ vi.stubGlobal('fetch',vi.fn(()=>new Promise<Response>(done=>{resolve=done;})));
  window.location.hash='#/create';render(<WalletTransactionsContext.Provider value={wallet}><QueueArena/></WalletTransactionsContext.Provider>);
  fireEvent.change(screen.getByLabelText('Reward asset'),{target:{value:'token'}});fireEvent.change(screen.getByLabelText('Reward token category'),{target:{value:'ab'.repeat(32)}});
- fireEvent.change(screen.getByLabelText('Reward per release'),{target:{value:'1'}});
- expect(screen.getByRole('alert',{name:'cap error'})).toHaveTextContent('Token precision unavailable from BCMR');
- expect(screen.getByRole('button',{name:'Create Vault'})).toBeDisabled();
+ fireEvent.change(screen.getByLabelText('Reward per release (raw units)'),{target:{value:'37'}});
+ expect(screen.getByText('Token precision unavailable. Amounts are expressed in raw token units.')).toBeVisible();
+ const submit=screen.getByRole('button',{name:'Create Vault'});
+ expect(submit).toBeEnabled();
+ await act(async()=>{await Promise.resolve();resolve(new Response(JSON.stringify({token:{category,symbol:'LATE',decimals:2}})));});
+ expect(screen.getByLabelText('Reward per release (raw units)')).toHaveValue('37');
+ fireEvent.click(submit);
+ await waitFor(()=>expect(wallet.queue).toHaveBeenCalledWith(expect.objectContaining({intent:expect.objectContaining({parameters:expect.objectContaining({cap:37n})})}),expect.any(Function)));
+ expect(vi.mocked(wallet.queue!).mock.calls[0]![1]?.tokenMetadata?.(category)?.decimals).toBeUndefined();
 });
 it('defaults CashToken rewards to one and keeps reward amounts per asset type',()=>{
  window.location.hash='#/create';render(<WalletTransactionsContext.Provider value={wallet}><QueueArena/></WalletTransactionsContext.Provider>);
  const asset=screen.getByLabelText('Reward asset');
  const bchReward=()=>screen.getByLabelText('Reward per release (min. 0.00001200 BCH)');
- const tokenReward=()=>screen.getByLabelText('Reward per release');
+ const tokenReward=()=>screen.getByLabelText('Reward per release (raw units)');
  expect(bchReward()).toHaveValue('0.00002000');
  fireEvent.change(bchReward(),{target:{value:'0.00003000'}});
  fireEvent.change(asset,{target:{value:'token'}});
@@ -785,4 +793,20 @@ it('finds depleted vaults on later public index pages',async()=>{
  expect(await screen.findByRole('link',{name:'Vault 1'})).toHaveAttribute('href','#/v3/vault/'+vaultId);
  expect(screen.queryByText('No depleted vaults found.')).toBeNull();
  expect(screen.getByRole('button',{name:'Next'})).toBeDisabled();
+});
+
+it('submits raw stake and reward immediately with a pending registry lookup',async()=>{
+ const category='9c'.repeat(32);
+ const tokenConfig={...config,parameters:{...config.parameters,stakingCategory:category,rewardCategory:category}};
+ vi.stubGlobal('fetch',vi.fn(()=>new Promise<Response>(()=>{})));
+ vi.mocked(loadQueuePage).mockResolvedValue({network:'chipnet',vaults:[tokenConfig],pages:[]});
+ vi.mocked(queueCall).mockImplementation(async i=>i.operation==='list'||i.operation==='owned'?[]:{...snapshot,config:tokenConfig});
+ await open();
+ fireEvent.change(screen.getByLabelText('Stake amount (raw units)'),{target:{value:'3245'}});
+ const reward=screen.getByLabelText('Requested reward (raw units)');
+ fireEvent.change(reward,{target:{value:'20001'}});
+ expect(screen.getByRole('alert',{name:'reward error'})).toHaveTextContent('20000 raw units');
+ fireEvent.change(reward,{target:{value:'42'}});
+ fireEvent.click(screen.getByRole('button',{name:'Make an Offer'}));
+ await waitFor(()=>expect(wallet.queue).toHaveBeenCalledWith({operation:'prepare',intent:{kind:'insert',config:tokenConfig,terms:{stake:3245n,reward:42n,duration:512}}},expect.any(Function)));
 });

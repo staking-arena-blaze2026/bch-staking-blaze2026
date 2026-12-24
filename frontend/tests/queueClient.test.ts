@@ -253,3 +253,50 @@ it('warms the financial worker without waiting for a background response or post
  expect(WorkerMock.instances).toHaveLength(1);
  worker.respond('ok');await expect(signing).resolves.toBe('ok');
 });
+
+it('replaces a failed startup before sending signed evidence exactly once',async()=>{
+ vi.useFakeTimers();vi.stubGlobal('Worker',WorkerMock);
+ const intent={operation:'retain',id:'existing',raw:'signed'};
+ const request=queueCall(intent),first=WorkerMock.instances[0]!;
+ first.onerror?.();
+ expect(first.postMessage).not.toHaveBeenCalled();
+ const journal=queueCall({operation:'list'}),reader=WorkerMock.instances[1]!;
+ reader.ready();await Promise.resolve();reader.respond([]);
+ await expect(journal).resolves.toEqual([]);
+ await vi.advanceTimersByTimeAsync(500);
+ const next=WorkerMock.instances[2]!;
+ next.ready();await Promise.resolve();
+ expect(next.postMessage).toHaveBeenCalledOnce();
+ expect(next.postMessage.mock.calls[0]![0].intent).toEqual(intent);
+ next.respond('saved');await expect(request).resolves.toBe('saved');
+});
+
+it('never replays a dispatched submit after a crash',async()=>{
+ vi.useFakeTimers();vi.stubGlobal('Worker',WorkerMock);
+ const request=queueCall({operation:'submit',id:'signed'}),worker=WorkerMock.instances[0]!;
+ worker.ready();await Promise.resolve();worker.onerror?.();
+ await expect(request).rejects.toThrow('reconcile saved operations');
+ await vi.advanceTimersByTimeAsync(2000);
+ expect(worker.postMessage).toHaveBeenCalledOnce();
+ expect(WorkerMock.instances).toHaveLength(1);
+});
+
+it('journals an unverified signature on exhausted startup without replaying or broadcasting',async()=>{
+ vi.useFakeTimers();vi.stubGlobal('Worker',WorkerMock);
+ const {BrowserQueueStore}=await import('../../src/queue/browser-store');
+ const record={id:'saved',network:'chipnet',signing:'requested',stage:'review'} as const;
+ const list=vi.spyOn(BrowserQueueStore.prototype,'list').mockResolvedValue([record as any]);
+ const save=vi.spyOn(BrowserQueueStore.prototype,'save').mockResolvedValue();
+ vi.stubGlobal('navigator',{locks:{request:vi.fn((_key,work)=>work())}});
+ try{
+  const result=queueCall({operation:'retain',id:'saved',raw:'signature'}).catch(error=>error);
+  for(const delay of [500,1000,0]){
+   WorkerMock.instances.at(-1)!.onerror?.();
+   await vi.advanceTimersByTimeAsync(delay);
+  }
+  expect((await result).message).toContain('Signed response saved');
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({...record,signing:'uncertain',signedEvidence:'signature'}));
+  expect(WorkerMock.instances).toHaveLength(3);
+  for(const worker of WorkerMock.instances)expect(worker.postMessage).not.toHaveBeenCalled();
+ }finally{list.mockRestore();save.mockRestore();vi.unstubAllGlobals();}
+});
