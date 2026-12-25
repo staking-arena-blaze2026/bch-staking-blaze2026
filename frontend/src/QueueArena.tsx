@@ -647,7 +647,7 @@ export default function QueueArena(){
   const balance=data.details?.tokenBalance;
   const operation=data.details?.operation;
   const action=operation==='insert'?'this offer':operation==='claim'?'this reward claim':operation==='withdraw'?'this stake withdrawal':operation==='cancel'?'this offer cancellation':'this transaction';
-  const short=balance?`Insufficient token balance. This transaction needs ${assetAmount(asset(balance.category),balance.required,tokenMetadata(balance.category))}. The selected inputs contain ${assetAmount(asset(balance.category),balance.available,tokenMetadata(balance.category))}.`:data.summary??(data.details?.reserved&&BigInt(data.details.reserved)>0n?`Saved transactions reserve ${data.details.reserved} satoshis needed for ${action}.`:full);
+  const short=data.summary??(balance?`Insufficient token balance. This transaction needs ${assetAmount(asset(balance.category),balance.required,tokenMetadata(balance.category))}. The selected inputs contain ${assetAmount(asset(balance.category),balance.available,tokenMetadata(balance.category))}.`:(data.details?.reserved&&BigInt(data.details.reserved)>0n?`Saved transactions reserve ${data.details.reserved} satoshis needed for ${action}.`:full));
   setActionError(short);setActionTechnical(short===full?'':full);setActionDetails(data.details);
  }
  const recoveryCandidates=useRef<Operation[]>([]);
@@ -912,7 +912,7 @@ export default function QueueArena(){
    {oldRequests.map(o=><button key={o.id} type="button" disabled={busy||!canRequest} onClick={()=>void prepare({kind:'recover',operationId:o.id})}>Resolve old request</button>)}
    {unsignedRequests.map(o=><button key={o.id} type="button" disabled={busy} onClick={()=>void cancelUnsigned(o.id)}>Cancel unsigned request</button>)}
    {otherReservations.map(o=><button key={o.id} type="button" disabled={busy} onClick={()=>void checkReservation(o.id)}>Check reserved transaction</button>)}
-   {(actionTechnical||inspectOnly)&&<details ref={errorDetails}><summary>Technical details</summary><p>{actionTechnical||actionError}</p></details>}
+   {(actionTechnical||inspectOnly)&&<details ref={errorDetails}><summary>Technical details</summary><p style={{whiteSpace:"pre-line"}}>{actionTechnical||actionError}</p></details>}
   </div>:resumeAction&&<div className="transaction-error-actions">{inspectOnly&&inspectionReason&&<p role="status">{inspectionReason}</p>}{resumeAction}{inlineRelease}</div>}
  </>;
  const head=snapshot?.ordered[0],headStatus=snapshot?.mtp!==undefined&&head?rewardStatus(snapshot.config.parameters,snapshot.state,head.reward,snapshot.mtp-1):undefined;

@@ -87,6 +87,20 @@ it.each(['create','offer'])('retains %s preflight errors and values through fiel
  fireEvent.change(field,{target:{value:'0.00003000'}});await act(async()=>{window.dispatchEvent(new CustomEvent('arena-wallet-progress',{detail:'Background progress'}));});
  expect(screen.getByRole('alert')).toHaveTextContent('verified funding is reserved');fireEvent.click(screen.getByRole('button',{name:'Dismiss Transaction Error'}));expect(screen.queryByText('verified funding is reserved')).toBeNull();
 });
+it('keeps the funding cause and provisional totals under Technical details when reward tokens are sufficient',async()=>{
+ window.location.hash='#/create';
+ render(<WalletTransactionsContext.Provider value={wallet}><QueueArena/></WalletTransactionsContext.Provider>);
+ const summary='Insufficient spendable BCH. The tested plan is short by 300 satoshis.';
+ const technical='Insufficient BCH. Total detected BCH (sats) 9000. Amounts are provisional.';
+ vi.mocked(wallet.queue!).mockRejectedValueOnce(Object.assign(Error(technical),{summary,details:{
+  code:'creation-funding',tokenBalance:{category:'ab'.repeat(32),required:100n,available:100n}
+ }}));
+ fireEvent.click(await screen.findByRole('button',{name:'Create Vault'}));
+ expect(await screen.findByText(summary)).toBeVisible();
+ expect(screen.getByText(technical)).not.toBeVisible();
+ fireEvent.click(screen.getByText('Technical details'));
+ expect(screen.getByText(technical)).toBeVisible();
+});
 it('shows each offer validation failure beside its field',async()=>{
  await open();for(const name of ['Stake amount','Requested reward','Lock duration (time units)'])fireEvent.change(screen.getByLabelText(name),{target:{value:'0'}});
  expect(screen.getByRole('alert',{name:'stake error'})).toHaveTextContent('Stake must');expect(screen.getByRole('alert',{name:'reward error'})).toHaveTextContent('Requested reward must');expect(screen.getByRole('alert',{name:'duration error'})).toBeVisible();

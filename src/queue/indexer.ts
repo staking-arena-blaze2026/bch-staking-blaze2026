@@ -6,6 +6,7 @@ import {Network,type SpendableUtxo} from 'cashscript';
 import {arena,root as rootContract,gate,ownerScript,isVaultToken,readNode,readState,verify,type Context} from './protocol.js';
 import {CARRIER,ZERO,compare,emptyLink,sameLink,queueCategory,type Offer} from './model.js';
 export interface Anchor {genesis:string;creator:string}
+// Earlier shared vaults placed ordinary BCH change before the state.
 export const genesisStateIndex=(legacyQueue:string|undefined,firstHasToken:boolean)=>legacyQueue===undefined&&!firstHasToken?1:0;
 /** Sources must be fetched and authenticated against the selected chain, not
  * accepted from a vault announcement. VM validation alone cannot prove ancestry. */
@@ -32,11 +33,15 @@ export function authenticateGenesis(c:Context,anchor:Anchor,raw:string,sources:S
   const expected='6a'+binToHex(encodeDataPush(payload({parameters:c.p,creator:anchor.creator,...(legacy?{queue:c.identity.queue}:{})})));
   if(outputs[at]?.lockingBytecode!==expected||outputs[at]!.satoshis!==0n||outputs[at]!.token)throw Error('Invalid genesis announcement');at++;
  }
- if(outputs.length>at+(legacy?2:1))throw Error('Unexpected genesis outputs');
+ if(outputs.length>at+2-start)throw Error('Unexpected genesis outputs');
  let tokenIn=0n,tokenOut=0n;
  for(const u of sources){if(u.token){if(u.token.nft||c.p.rewardCategory===ZERO||u.token.category!==c.p.rewardCategory)throw Error('Noncanonical genesis funding');tokenIn+=u.token.amount;}}
  for(const u of outputs.slice(at)){
-  if(u.lockingBytecode!==creator||!legacy&&!u.token)throw Error('Noncanonical genesis change');
+  if(u.lockingBytecode!==creator)throw Error('Noncanonical genesis change');
+  if(!legacy){
+   if(u.token&&u!==outputs[at])throw Error('Noncanonical genesis token change');
+   if(!u.token&&(start===1||u!==outputs.at(-1)||u.satoshis<546n))throw Error('Noncanonical genesis BCH change');
+  }
   if(u.token){if(u.token.nft||c.p.rewardCategory===ZERO||u.token.category!==c.p.rewardCategory)throw Error('Extra genesis authority or token');tokenOut+=u.token.amount;}
  }
  if(c.p.rewardCategory!==ZERO&&tokenIn!==reserve+tokenOut)throw Error('Genesis token conservation failure');

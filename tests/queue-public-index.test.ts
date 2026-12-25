@@ -11,7 +11,7 @@ import {create,createShared,insert,ownerScript,ZERO} from '../src/queue/protocol
 import {utxo} from '../src/arena-core.js';
 import {DISCOVERY_CARRIER,discoveryScript} from '../src/v3/discovery.js';
 
-for(const network of ['mainnet','chipnet'] as const)test(`${network} queue discovery survives delayed confirmation, outages and discarded runs`,async()=>{
+for(const [network,oldLayout] of [['mainnet',false],['chipnet',false],['chipnet',true]] as const)test(`${network}${oldLayout?' legacy':''} queue discovery survives delayed confirmation, outages and discarded runs`,async()=>{
  const provider=new BrowserElectrumProvider({network,allowBroadcast:false});
  const [,second]=provider.endpoints;
  const key=new SignatureTemplate(new Uint8Array(32).fill(71)),creator=binToHex(key.publicKey);
@@ -28,7 +28,12 @@ for(const network of ['mainnet','chipnet'] as const)test(`${network} queue disco
    else b.addOutput({to:hexToBin(discoveryScript(network)),amount:DISCOVERY_CARRIER})
     .addOutput({to:Uint8Array.of(0x6a,...encodeDataPush(payload(a).subarray(0,-1))),amount:0n});
   },
- };return shared?createShared(p,fund(vault),[],key,provider,1n,listing):create(p,fund(vault),fund(queue),[],key,provider,1n,listing);};
+ };const plan=shared?createShared(p,fund(vault),[],key,provider,1n,listing):create(p,fund(vault),fund(queue),[],key,provider,1n,listing);
+ if(oldLayout){
+  plan.builder.outputs.unshift(plan.builder.outputs.pop()!);
+  plan.raw=plan.builder.build();
+ }
+ return plan;};
  const genesis=decodeRawTransaction(build().raw),malformed=decodeRawTransaction(build(true).raw);
  const conflict=decodeRawTransaction(build(false,{...parameters,releases:7}).raw);
  const invalidTx=decodeTransaction(hexToBin(genesis.hex));
@@ -108,7 +113,7 @@ for(const network of ['mainnet','chipnet'] as const)test(`${network} queue disco
  assert.equal(state.pending[txid],undefined);
  const countReader=provider.independentReader(provider.endpoints[0]!)!;
  countReader.tip=async()=>({height:42,hash:'aa'.repeat(32),hex:'',parent:'',merkle:'',time:parameters.epoch});
- const current=Array.from({length:2},(_,n)=>utxo(genesis,n+Number(shared)));
+ const current=Array.from({length:2},(_,n)=>utxo(genesis,n+Number(oldLayout)));
  const requests:string[]=[];
  let clocks=0;
  countReader.medianTime=async()=>{clocks++;return parameters.epoch+2*parameters.interval;};

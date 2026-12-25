@@ -78,7 +78,7 @@ export function create(p:Parameters,vault:Funding,queue:Funding,funding:Funding[
  change(builder,all,p.rewardCategory,s.reserve,owner.publicKey,fee,CARRIER*2n+(p.rewardCategory===ZERO?s.reserve:CARRIER)+(listing?.cost??0n));return builder;},inputs,rate);
  return {...plan,context:c};
 }
-/** Spend one token-free output zero. Reusable BCH change precedes the covenants. */
+/** Spend one token-free output zero. Keep the genesis identity on the vault, never on wallet change. */
 export function createShared(p:Parameters,origin:Funding,funding:Funding[],owner:Authorization,provider:NetworkProvider,rate=1n,listing?:Listing){
  if(provider.network===Network.MAINNET)throw Error('Shared-category creation is disabled on Mainnet');
  if(origin.input.vout!==0||origin.input.token)throw Error('Creation requires a token-free wallet output-zero UTXO');
@@ -97,10 +97,10 @@ export function createShared(p:Parameters,origin:Funding,funding:Funding[],owner
  const make=(withChange:boolean)=> (fee:bigint)=>{
   const builder=new TransactionBuilder({provider});
   for(const f of all)builder.addInput(f.input,f.unlocker);
-  if(withChange)builder.addOutput({to,amount:fundingRemainder(builder,bch,required,fee,'creation',false)});
-  else if(bch<required+fee)fundingFailures.set(builder,new BchFundingError(required+fee,bch,fee,'creation'));
   genesisOutputs(builder,c,s,listing);
   if(remainder>0n)builder.addOutput({to,...asset(p.rewardCategory,remainder)});
+  if(withChange)builder.addOutput({to,amount:fundingRemainder(builder,bch,required,fee,'creation',false)});
+  else if(bch<required+fee)fundingFailures.set(builder,new BchFundingError(required+fee,bch,fee,'creation'));
   return builder;
  };
  try{return {...priced(make(true),inputs,rate),context:c};}

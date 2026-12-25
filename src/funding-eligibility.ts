@@ -4,7 +4,9 @@ import type {decodeRawTransaction} from './electrum-core.js';
 
 export const cashonizeReservedInput='Transaction signing request aborted with error: input reserved by the wallet';
 export const outpoint=(u:SpendableUtxo)=>u.txid+':'+u.vout;
-export const protectedFundingMessage='Cashonize protects some of these funds. No suitable alternative was found. Receive unprotected BCH or the required tokens in this wallet, then try again.';
+export class RejectedCombination extends Error {
+ constructor(){super('No alternative funding plan avoided the previously rejected input combinations.');}
+}
 
 // Cashonize's identityDetection.ts recognizes publications and token genesis,
 // then follows output-zero spends. Only use transactions already read by the
@@ -69,5 +71,5 @@ export function alternativeFunding<T>(coins:WalletCoin[],refusals:string[][],
   }
  }
  if(best)return best;
- throw Object.assign(Error(protectedFundingMessage),{details:{code:'protected-funding'}});
+ throw new RejectedCombination();
 }

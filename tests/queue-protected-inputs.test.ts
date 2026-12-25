@@ -92,7 +92,7 @@ test('a single protected wallet coin survives restart and is scoped to the walle
  const refused=await wallet.signingFailed(op.id,true,false,true);
  wallet.provider.reportedUtxosForLockingBytecode=async()=>[coin(5)];
  const preview=()=>new QueueWallet(wallet.provider,wallet.store).prepare(intent,[key],undefined,undefined,undefined,'preview');
- await assert.rejects(preview(),/Receive unprotected BCH/);
+ await assert.rejects(preview(),(e:any)=>e.details.protected==='999995'&&e.details.available==='0');
  saved.set(op.id,{...refused,network:'mainnet'});
  assert.equal((await preview()).quote?.approvals,1);
  saved.set(op.id,{...refused,owner:{...key,publicKey:'different wallet'}});
@@ -113,4 +113,78 @@ test('cached genesis markers follow output-zero spends, including BCH-only succe
  assert.ok(index.holds({...coin(1),txid:next.txid}));
  assert.ok(!index.holds({...coin(1),txid:change.txid}));
  assert.ok(!index.holds({...coin(1,1),txid:genesis.txid}));
+});
+
+test('funding diagnostics count overlapping reservations once and retain the sized BCH failure',async()=>{
+ const {wallet,saved}=setup();
+ const op=await wallet.prepare(intent,[key]);
+ saved.set(op.id,{...op,signing:'uncertain'});
+ wallet.provider.reportedUtxosForLockingBytecode=async()=>[
+  {...coin(5),reserved:true},{...coin(6),frozen:true},{...coin(7),satoshis:3000n}];
+ await assert.rejects(wallet.prepare(intent,[key]),(e:any)=>{
+  const d=e.details;
+  assert.match(d.cause,/Insufficient BCH/);
+  assert.match(e.summary,/Insufficient spendable BCH/);
+  assert.deepEqual([d.reported,d.available,d.protected,d.reserved],['2002989','3000','999994','999995']);
+  assert.equal(d.eligibleGenesis,1);
+  assert.equal(BigInt(d.shortfall),BigInt(d.required)-3000n);
+  assert.equal(BigInt(d.required),13000n+BigInt(d.fee));
+  return true;
+ });
+});
+
+test('reward token shortfall stays distinct from protected BCH and protected tokens',async()=>{
+ const {wallet}=setup(),category='ab'.repeat(32);
+ wallet.provider.reportedUtxosForLockingBytecode=async()=>[coin(5),{...coin(6),identity:true},
+  {...coin(7,1),token:{category,amount:9000n}},{...coin(8,1),frozen:true,token:{category,amount:600n}}];
+ await assert.rejects(wallet.prepare({...intent,parameters:{...intent.parameters,rewardCategory:category}},[key]),(e:any)=>{
+  assert.match(e.summary,/Insufficient spendable reward tokens/);
+  assert.match(e.summary,/tokens are wallet-protected/);
+  assert.doesNotMatch(e.summary,/BCH|receive/i);
+  assert.deepEqual(e.details.tokenBalance,{category,required:9600n,available:9000n,protected:600n,reserved:0n});
+  assert.equal(e.details.shortfall,undefined);
+  return true;
+ });
+});
+
+test('rejected combinations are not counted as protected funds or a wallet shortfall',async()=>{
+ const {wallet,saved}=setup();
+ wallet.provider.network=Network.MAINNET;
+ wallet.provider.reportedUtxosForLockingBytecode=async()=>[5,6].map(i=>({...coin(i),satoshis:8500n}));
+ const op=await wallet.prepare(intent,[key]);
+ saved.set(op.id,{...op,signing:'requested'});
+ await wallet.signingFailed(op.id,true,false,true);
+ // Both coins are needed even with preparation.
+ await assert.rejects(wallet.resume(op.id,[key]),(e:any)=>{
+  assert.match(e.summary,/combination/);
+  assert.doesNotMatch(e.summary,/receive|wallet-protected|short/i);
+  assert.equal(e.details.protected,'0');
+  assert.equal(e.details.rejectedCombinations,1);
+  assert.equal(e.details.shortfall,undefined);
+  return true;
+ });
+});
+
+test('missing genesis diagnostics scope an incomplete quote to the failing self-send',async()=>{
+ const {wallet}=setup();
+ wallet.provider.reportedUtxosForLockingBytecode=async()=>[{...coin(7,1),satoshis:550n}];
+ await assert.rejects(wallet.prepare(intent,[key]),(e:any)=>{
+  assert.equal(e.details.eligibleGenesis,0);
+  assert.match(e.details.automaticPreparation,/self-send.*later creation fee is unknown/);
+  assert.match(e.summary,/wallet preparation/);
+  assert.equal(BigInt(e.details.shortfall),BigInt(e.details.required)-550n);
+  return true;
+ });
+});
+
+test('a second preparation shortfall accounts for the first self-send fee and genesis output',async()=>{
+ const {wallet}=setup();
+ wallet.provider.network=Network.MAINNET;
+ wallet.provider.reportedUtxosForLockingBytecode=async()=>[{...coin(7,1),satoshis:1800n}];
+ await assert.rejects(wallet.prepare(intent,[key]),(e:any)=>{
+  assert.ok(e.cause.preparationFees>0n);
+  assert.equal(BigInt(e.details.required),1000n+546n+BigInt(e.details.fee));
+  assert.equal(BigInt(e.details.shortfall),BigInt(e.details.required)-1800n);
+  return true;
+ });
 });

@@ -16,7 +16,6 @@ test('queue: isolated activated BCHN standard-policy relay lifecycle',{timeout:6
  const relay=await queueRelayPeer();try{
  const shared=process.env.QUEUE_SHARED_RELAY!=='0';
  async function genesis(params:Parameters,origin:Funding,funds:Funding[]=[]){return shared?createShared(params,origin,funds,key,p):create(params,origin,await funding(),funds,key,p);}
- const genesisRoles=(outputs:SpendableUtxo[])=>shared?outputs.slice(1):outputs;
  const rows:unknown[]=[];let mocked=0;
  async function setClock(time:number){mocked=time;await rpc('setmocktime',[time]);await relay.peer('setmocktime',[time]);}
  async function fund(to=owner,amount=0.03):Promise<SpendableUtxo>{const raw=await rpc('createrawtransaction',[[],{[to]:amount}]),funded=await rpc('fundrawtransaction',[raw,{changePosition:1}]),signed=await rpc('signrawtransactionwithwallet',[funded.hex]),id=await rpc<string>('sendrawtransaction',[signed.hex]);await p.refresh();return utxo(await p.transactionStatus(id),0);}
@@ -25,7 +24,7 @@ test('queue: isolated activated BCHN standard-policy relay lifecycle',{timeout:6
  async function submit(label:string,plan:{raw:string;fee:bigint;bytes:number;sources:SpendableUtxo[]}){verify(plan);await relay.until(async()=>await relay.peer('getbestblockhash')===await rpc('getbestblockhash'),'current chain');const [accept]=await rpc('testmempoolaccept',[[plan.raw]]);const row={label,bytes:plan.bytes,fee:Number(plan.fee),allowed:accept.allowed,reason:accept['reject-reason'],p2pRelayed:false};rows.push(row);assert.equal(accept.allowed,true,JSON.stringify(accept));const id=await rpc<string>('sendrawtransaction',[plan.raw]);try{await relay.until(async()=>{if((await relay.peer('getrawmempool')).includes(id))return true;if(mocked)await setClock(mocked+2);return false;},'transaction '+label);}catch(e){throw Error(String(e)+'; receiving peer admission '+JSON.stringify(await relay.peer('testmempoolaccept',[[plan.raw]])));}row.p2pRelayed=true;await p.refresh();const tx=await p.transactionStatus(id);return tx.vout.map((_:unknown,i:number)=>utxo(tx,i));}
  const params:Parameters={stakingCategory:ZERO,rewardCategory:ZERO,epoch:(await rpc('getblockchaininfo')).mediantime-10000,interval:60,releases:20,cap:2000n};
  const seed=await funding(),created=await genesis(params,seed),c=created.context;
- const [v,r]=genesisRoles(await submit('create',created));
+ const [v,r]=await submit('create',created);
  const first=insert(c,v!,r!,{stake:10000n,duration:512,reward:2000n},key,[await funding()]);
  await reject('unbacked BCH node',first,()=>{first.builder.outputs[2]!.amount--;first.builder.outputs.at(-1)!.amount++;});
  await reject('unauthorized node id',first,()=>{first.builder.outputs[2]!.token!.nft!.commitment='ff'.repeat(32)+first.builder.outputs[2]!.token!.nft!.commitment.slice(64);});
@@ -74,7 +73,7 @@ test('queue: isolated activated BCHN standard-policy relay lifecycle',{timeout:6
  const [conflicted]=await rpc('testmempoolaccept',[[conflict.raw]]);assert.equal(conflicted.allowed,false);rows.push({label:'concurrency: same predecessor conflict',allowed:conflicted.allowed,reason:conflicted['reject-reason']});
  // Worst-case 75-bit score products under the activated BigInt rules.
  const maxParams={...params,releases:1000,cap:1000000n},maxSeed={input:await fund(owner,20),unlocker:key.unlockP2PKH()},maxCreated=await genesis(maxParams,maxSeed),mc=maxCreated.context;
- const [mv,mr]=genesisRoles(await submit('maximum operands: genesis',maxCreated));
+ const [mv,mr]=await submit('maximum operands: genesis',maxCreated);
  const maxFirst=insert(mc,mv!,mr!,{stake:1000000n,duration:33553920,reward:1200n},key,[await funding()]),[,,mn]=await submit('maximum operands: highest score',maxFirst);
  await submit('maximum operands: 75-bit comparison',insert(mc,mn!,undefined,{stake:1000000n,duration:33553920,reward:1000000000n},key,[await funding()]));
 
@@ -86,7 +85,7 @@ test('queue: isolated activated BCHN standard-policy relay lifecycle',{timeout:6
   async function exactToken(category:string,amount:bigint){let input=category===tokenA.token!.category?tokenA:tokenB;const b=new TransactionBuilder({provider:p}).addInput(input,key.unlockP2PKH()).addOutput({to:owner,amount:1200n,token:{category,amount}}).addOutput({to:owner,amount:input.satoshis-2200n,token:{category,amount:input.token!.amount-amount}});const id=await rpc<string>('sendrawtransaction',[b.build()]);await p.refresh();const tx=await p.transactionStatus(id),change=utxo(tx,1);Object.assign(input,change);return {input:utxo(tx,0),unlocker:key.unlockP2PKH()};}
   const rewardFunds=rewardCat===ZERO?[]:[await exactToken(rewardCat!,40000n)];
   const prep=await funding(),creation=await genesis(assetParams,prep,rewardFunds),ctx=creation.context;
-  const [v,r,res]=genesisRoles(await submit(`tokens ${++tokenCounter}: create`,creation));
+  const [v,r,res]=await submit(`tokens ${++tokenCounter}: create`,creation);
   const funds=stakeCat===ZERO?[await funding()]:[await exactToken(stakeCat!,10000n),await funding()];
   const reg=insert(ctx,v!,r!,{stake:10000n,duration:512,reward:2000n},key,funds);
   if(stakeCat!==ZERO)await reject('escrow token mismatch',reg,()=>{reg.builder.outputs[3]!.token!.amount--;reg.builder.outputs[3]!.token!.amount--;});

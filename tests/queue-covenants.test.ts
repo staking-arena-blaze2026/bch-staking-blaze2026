@@ -144,34 +144,33 @@ test('atomic genesis rejects ineligible, duplicate or shared-category inputs',()
  assert.throws(()=>arena({p,identity:{vault:a.input.txid,queue:a.input.txid},provider}),/collision/);
 });
 
-test('shared genesis validates exact fungible supply, placement and reusable change',()=>{
+test('shared genesis validates exact fungible supply, placement and trailing change',()=>{
  const seed=coin(),creation=createShared(p,seed,[],alice,provider);
  const auth=(raw:string)=>authenticateGenesis(creation.context,{genesis:hashTransaction(hexToBin(raw)),creator:binToHex(alice.publicKey)},raw,creation.sources);
  auth(creation.raw);
- const [change,vault,root]=outputs(creation);
+ const [vault,root,change]=outputs(creation);
  assert.equal(change!.token,undefined);
  assert.equal(vault!.token!.amount,1n);
  assert.equal(root!.token!.amount,0n);
  assert.equal(vault!.token!.category,root!.token!.category);
- const next=createShared(p,{input:change!,unlocker:alice.unlockP2PKH()},[],alice,provider);
- assert.equal(next.context.identity.vault,change!.txid);
- assert.notEqual(next.context.identity.vault,creation.context.identity.vault);
+ assert.equal(change!.vout,2);
+ assert.throws(()=>createShared(p,{input:change!,unlocker:alice.unlockP2PKH()},[],alice,provider),/output-zero/);
  assert.throws(()=>createShared({...p,stakingCategory:seed.input.txid},seed,[],alice,provider),/collision/);
  const mainnet=new MockNetworkProvider();mainnet.network=Network.MAINNET;
  assert.throws(()=>createShared(p,seed,[],alice,mainnet),/disabled on Mainnet/);
  // These malformed origins are all valid CashTokens transactions at consensus.
  for(const amounts of [[0n,0n],[2n,0n],[0n,1n],[1n,1n]]){
   const saved=structuredClone(creation.builder.outputs);
-  creation.builder.outputs[0]!.amount-=1000n;
-  creation.builder.outputs[1]!.token!.amount=amounts[0]!;
-  creation.builder.outputs[2]!.token!.amount=amounts[1]!;
+  creation.builder.outputs[2]!.amount-=1000n;
+  creation.builder.outputs[0]!.token!.amount=amounts[0]!;
+  creation.builder.outputs[1]!.token!.amount=amounts[1]!;
   const raw=creation.builder.build();
   verify({raw,sources:creation.sources});assert.throws(()=>auth(raw));
   creation.builder.outputs=saved;
  }
  const saved=structuredClone(creation.builder.outputs);
- creation.builder.outputs[0]!.amount-=1000n;
- creation.builder.outputs[0]!.token={category:seed.input.txid,amount:1n};
+ creation.builder.outputs[2]!.amount-=1000n;
+ creation.builder.outputs[2]!.token={category:seed.input.txid,amount:1n};
  const extra=creation.builder.build();
  verify({raw:extra,sources:creation.sources});assert.throws(()=>auth(extra));
  creation.builder.outputs=saved;
@@ -184,7 +183,7 @@ test('shared genesis validates exact fungible supply, placement and reusable cha
 
 test('shared root and node reject a mutable NFT without the vault authority unit',()=>{
  const creation=createShared(p,coin(),[],alice,provider),c=creation.context;
- const [,vault,root]=outputs(creation);
+ const [vault,root]=outputs(creation);
  const counterfeit={...vault!,lockingBytecode:binToHex(ownerScript(alice.publicKey)),token:{...vault!.token!,amount:0n}};
  assert.throws(()=>readState(c,{...vault!,token:counterfeit.token}),/Unauthenticated vault/);
  const registration=insert(c,vault!,root!,{stake:10000n,duration:512,reward:2000n},alice,[coin()]);

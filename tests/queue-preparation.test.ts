@@ -47,7 +47,10 @@ test('automatic preparation: both public configurations, minimal approvals, reco
    const b=new TransactionBuilder({provider:p}).addInput(coin,signer.unlockP2PKH()).addOutput({to:minerScript,amount:546n}).addOutput({to:ownerScript(signer.publicKey),amount:coin.satoshis-1546n});
    await rpc('sendrawtransaction',[b.build()]);await p.refresh();return coin;
   }
-  async function token(only=false){const c=await fund(true),b=new TransactionBuilder({provider:p}).addInput(c,signer.unlockP2PKH()).addOutput({to:minerScript,amount:546n}).addOutput({to:ownerScript(signer.publicKey),amount:only?c.satoshis-1546n:2000n,token:{category:c.txid,amount:1000000n}});if(!only)b.addOutput({to:ownerScript(signer.publicKey),amount:c.satoshis-3546n});await rpc('sendrawtransaction',[b.build()]);await p.refresh();return c.txid;}
+  // Keep the synthetic token identity outside the faucet wallet. Otherwise
+  // fundrawtransaction can pass it on to a later scenario at output zero.
+  const identityScript=ownerScript(new SignatureTemplate(new Uint8Array(32).fill(42)).publicKey);
+  async function token(only=false){const c=await fund(true),b=new TransactionBuilder({provider:p}).addInput(c,signer.unlockP2PKH()).addOutput({to:identityScript,amount:546n}).addOutput({to:ownerScript(signer.publicKey),amount:only?c.satoshis-1546n:2000n,token:{category:c.txid,amount:1000000n}});if(!only)b.addOutput({to:ownerScript(signer.publicKey),amount:c.satoshis-3546n});await rpc('sendrawtransaction',[b.build()]);await p.refresh();return c.txid;}
   let stake=ZERO,reward=ZERO;
   if(scenario==='reported-layout'){
    const a=await fund(true),b=await fund(true);
@@ -66,14 +69,17 @@ test('automatic preparation: both public configurations, minimal approvals, reco
   assert.equal(quote.transactions,expected,network+' '+scenario);assert.equal(quote.approvals,expected);assert.equal(approvals,0);assert.equal(p.broadcasts,0);
   if(expected>1){await assert.rejects(()=>wallet.authorize(op.id),/Confirm additional/);await wallet.discard(op.id);assert.equal(p.broadcasts,0);op=await wallet.prepare({kind:'create',parameters},keys);await wallet.confirm(op.id);}
   const measured:{bytes:number;fee:string;step:string}[]=[];
+  function sign(auth:Operation){
+   const tx=structuredClone(auth.plan.request.transaction) as Transaction;
+   for(const [i]of auth.plan.inputPaths){const sig=signer.generateSignature(hash256(generateSigningSerializationBch({transaction:tx,sourceOutputs:auth.plan.request.sourceOutputs,inputIndex:i},{coveredBytecode:auth.plan.request.sourceOutputs[i]!.lockingBytecode,signingSerializationType:Uint8Array.of(0x61)})));sig[64]=0x61;tx.inputs[i]!.unlockingBytecode=new Uint8Array([...encodeDataPush(sig),...encodeDataPush(signer.publicKey)]);}
+   return binToHex(encodeTransaction(tx));
+  }
   while(true){
    if(!op.approved)op=await wallet.confirm(op.id);
    const auth=await wallet.authorize(op.id);await wallet.beginSigning(op.id);await assert.rejects(()=>wallet.beginSigning(op.id),/Fresh/);
    // Explicit refusal permits a reviewed retry; uncertainty never does.
    if(approvals===0&&expected>1){await wallet.signingFailed(op.id,true);op=await wallet.resume(op.id,keys);if(!op.approved)await wallet.confirm(op.id);await wallet.authorize(op.id);await wallet.beginSigning(op.id);}
-   const tx=structuredClone(auth.plan.request.transaction) as Transaction;
-   for(const [i]of auth.plan.inputPaths){const sig=signer.generateSignature(hash256(generateSigningSerializationBch({transaction:tx,sourceOutputs:auth.plan.request.sourceOutputs,inputIndex:i},{coveredBytecode:auth.plan.request.sourceOutputs[i]!.lockingBytecode,signingSerializationType:Uint8Array.of(0x61)})));sig[64]=0x61;tx.inputs[i]!.unlockingBytecode=new Uint8Array([...encodeDataPush(sig),...encodeDataPush(signer.publicKey)]);}
-   const raw=binToHex(encodeTransaction(tx));approvals++;await wallet.retain(op.id,raw);measured.push({step:op.step,bytes:raw.length/2,fee:op.plan.fee!});assert.equal(BigInt(raw.length/2)*rate,BigInt(op.plan.fee!));
+   const raw=sign(auth);approvals++;await wallet.retain(op.id,raw);measured.push({step:op.step,bytes:raw.length/2,fee:op.plan.fee!});assert.equal(BigInt(raw.length/2)*rate,BigInt(op.plan.fee!));
    if(checkFeeChange&&approvals===1){advertised=rate+1n;const sent:number=p.broadcasts;await assert.rejects(()=>wallet.broadcast(op.id),/Relay fee policy increased/);assert.equal(p.broadcasts,sent);assert.equal((await wallet.get(op.id)).raw,raw);advertised=rate;}
    if(!immediate&&approvals===1&&expected>1){p.lose=true;await assert.rejects(()=>wallet.broadcast(op.id),/Lost acknowledgement/);wallet=new QueueWallet(p,store);op=await wallet.resume(op.id,keys);assert.equal(op.stage,'pending');assert.equal(approvals,1);}
    else op=await wallet.broadcast(op.id);
@@ -104,37 +110,34 @@ test('automatic preparation: both public configurations, minimal approvals, reco
   }
   assert.equal(approvals,expected);assert.equal(p.broadcasts,expected);assert.equal(measured.reduce((n,c)=>n+BigInt(c.fee),0n).toString(),quote.totalFee);
   const index=new QueueIndexer(p,op.config!),synced=await index.sync();
+  assert.equal(synced.vault.vout,0);
+  assert.equal(synced.root.vout,1);
   assert.equal(synced.state.reserve,parameters.cap*BigInt(parameters.releases));
   assert.equal(synced.vault.token!.amount,shared?1n:0n);
   assert.equal(op.config!.identity.queue===undefined,shared);
   if(shared){
    assert.deepEqual(announcementIn(await p.transaction(op.txid!)),{parameters,creator:key.publicKey});
    if(scenario==='one-only'){
-    const change=utxo(await p.transaction(op.txid!),0);
+    const genesis=await p.transaction(op.txid!);
+    const change=utxo(genesis,genesis.vout.length-1);
     assert.equal(change.token,undefined);
     assert.equal(change.lockingBytecode,binToHex(ownerScript(signer.publicKey)));
-    // The BCH change is also the token genesis identity. A cold wallet
-    // must not spend it, even when it is the only token-free output zero.
-    const cold=new Local(await rpc('getblockcount'));cold.network=network;
-    const coldRequest=cold.request;
-    cold.request=async(method,...args)=>method==='blockchain.relayfee'?0.00001:coldRequest(method,...args);
-    await cold.refresh();
-    await assert.rejects(new QueueWallet(cold,store).prepare({kind:'create',parameters},keys),/Receive unprotected BCH/);
-    const safe=await fund(true);
-    const second=await wallet.prepare({kind:'create',parameters},keys);
-    assert.equal(second.quote!.approvals,1);
-    assert.equal(second.config!.identity.vault,safe.txid);
-    assert.ok(second.sources.every(u=>u.txid!==change.txid));
+    wallet=new QueueWallet(p,store);
+    let second=await wallet.prepare({kind:'create',parameters},keys);
+    assert.equal(second.quote!.approvals,2);
+    assert.equal(second.step,'wallet-preparation');
+    assert.deepEqual(second.sources.map(u=>[u.txid,u.vout]),[[change.txid,change.vout]]);
+    await wallet.confirm(second.id);
+    const prep=await wallet.authorize(second.id);
+    await wallet.beginSigning(second.id);
+    await wallet.retain(second.id,sign(prep));
+    second=await wallet.broadcast(second.id);
+    second=await wallet.advance(second.id,keys);
+    assert.equal(second.step,'action');
     assert.equal(second.sources[0]!.vout,0);
     const auth=await wallet.authorize(second.id);
     await wallet.beginSigning(second.id);
-    const tx=structuredClone(auth.plan.request.transaction) as Transaction;
-    for(const [i] of auth.plan.inputPaths){
-     const sig=signer.generateSignature(hash256(generateSigningSerializationBch({transaction:tx,sourceOutputs:auth.plan.request.sourceOutputs,inputIndex:i},{coveredBytecode:auth.plan.request.sourceOutputs[i]!.lockingBytecode,signingSerializationType:Uint8Array.of(0x61)})));
-     sig[64]=0x61;
-     tx.inputs[i]!.unlockingBytecode=new Uint8Array([...encodeDataPush(sig),...encodeDataPush(signer.publicKey)]);
-    }
-    await wallet.retain(second.id,binToHex(encodeTransaction(tx)));
+    await wallet.retain(second.id,sign(auth));
     p.lose=true;
     await assert.rejects(()=>wallet.broadcast(second.id),/Lost acknowledgement/);
     const recovered=await new QueueWallet(p,store).resume(second.id,keys);

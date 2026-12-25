@@ -8,11 +8,11 @@ import type {ElectrumCore} from '../electrum-core.js';
 import {addAnnouncement} from './discovery.js';
 export interface CreationQuote {transactions:number;approvals:number;preparationFees:string[];creationFee:string;totalFee:string;walletDebit:string;reserve:string;rewardCategory:string;recovery?:{operationId:string;transactionId:string;reservedBch:string;returnedBch:string}}
 export const isConfirmed=(coin:WalletCoin)=>((coin.utxo as {height?:number}).height??0)>0;
+export const genesisCoins=(p:q.Parameters,cs:WalletCoin[])=>cs.filter(c=>!c.utxo.token&&c.utxo.vout===0&&![q.ZERO,p.stakingCategory,p.rewardCategory].includes(c.utxo.txid));
 function sequence(p:q.Parameters,coins:WalletCoin[],owner:WalletKey,provider:ElectrumCore,rate:bigint,consolidate=false){
  const network=String(provider.network) as 'mainnet'|'chipnet'|'regtest';
  const shared=provider.network===Network.CHIPNET;
  const funding=(c:WalletCoin):q.Funding=>({input:c.utxo,unlocker:placeholderP2PKHUnlocker(walletAddress(hexToBin(c.publicKey),network))});
- const eligible=(cs:WalletCoin[])=>cs.filter(c=>!c.utxo.token&&c.utxo.vout===0&&![q.ZERO,p.stakingCategory,p.rewardCategory].includes(c.utxo.txid));
  let inventory=[...coins];const preparations:{built:ReturnType<typeof q.priced>;selected:WalletCoin[]}[]=[];
  function send(selected:WalletCoin[],split:boolean){
   if(!selected.length||selected.length>16)throw Error('Insufficient independent BCH funding for safe preparation');
@@ -32,26 +32,36 @@ function sequence(p:q.Parameters,coins:WalletCoin[],owner:WalletKey,provider:Ele
   const outputs:WalletCoin[]=tx.outputs.map((o,vout)=>({...owner,utxo:{txid,vout,satoshis:o.valueSatoshis,lockingBytecode:binToHex(o.lockingBytecode),...(o.token?{token:{category:binToHex(o.token.category),amount:o.token.amount}}:{})}}));
   inventory=inventory.filter(c=>!selected.includes(c)).concat(outputs);preparations.push({built,selected});return outputs;
  }
+ // The second self-send spends only the BCH remainder of the first.
+ // Include the first fee and outputs kept aside when comparing to the wallet.
+ function secondOrigin(outputs:WalletCoin[]){
+  try{send([outputs[1]!],false);}
+  catch(error){
+   if(!(error instanceof BchFundingError))throw error;
+   const first=preparations[0]!,total=first.selected.reduce((n,c)=>n+c.utxo.satoshis,0n);
+   throw new BchFundingError(total-outputs[1]!.utxo.satoshis+error.required,total,error.fee,'wallet preparation',first.built.fee);
+  }
+ }
  function sendFew(candidates:WalletCoin[],split:boolean){
   const selected:WalletCoin[]=[];let last:unknown;
   for(const coin of candidates.slice(0,16)){selected.push(coin);try{return send(selected,split);}catch(e){if(!/Insufficient BCH/.test(String(e)))throw e;last=e;}}
   throw last??Error('Insufficient independent BCH funding for safe preparation');
  }
- const origins=eligible(inventory);
+ const origins=genesisCoins(p,inventory);
  if(shared&&(consolidate||origins.length===0)){
   const candidates=[...inventory].filter(c=>!c.utxo.token?.nft).sort((a,b)=>a.utxo.satoshis>b.utxo.satoshis?-1:1).slice(0,16);
   if(consolidate)send(candidates,false);
   else sendFew([...candidates].sort((a,b)=>Number(!!a.utxo.token)-Number(!!b.utxo.token)),false);
  }else if(!shared&&consolidate){
   const candidates=[...inventory].sort((a,b)=>a.utxo.satoshis>b.utxo.satoshis?-1:1).slice(0,16);
-  const outputs=send(candidates,true);send([outputs[1]!],false);
+  secondOrigin(send(candidates,true));
  }else if(!shared&&origins.length<2){
   const candidates=[...inventory].sort((a,b)=>a.utxo.token&&!b.utxo.token?1:!a.utxo.token&&b.utxo.token?-1:a.utxo.satoshis>b.utxo.satoshis?-1:1),independent=candidates.filter(c=>!origins.includes(c));
   let prepared=false;
   if(origins.length===1&&independent.length){try{sendFew(independent,false);prepared=true;}catch(e){if(!/Insufficient BCH/.test(String(e)))throw e;}}
-  if(!prepared){const outputs=sendFew(candidates,true);send([outputs[1]!],false);}
+  if(!prepared)secondOrigin(sendFew(candidates,true));
  }
- const eligibleOrigins=eligible(inventory);
+ const eligibleOrigins=genesisCoins(p,inventory);
  if(shared)eligibleOrigins.sort((a,b)=>a.utxo.satoshis>b.utxo.satoshis?-1:1);
  const [vault,queue]=eligibleOrigins;
  if(!vault||!shared&&(!queue||vault.utxo.txid===queue.utxo.txid))throw Error('Required wallet output-zero funding could not be prepared');
