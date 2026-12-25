@@ -145,43 +145,43 @@
       "network": "mainnet",
       "vaultId": "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623",
       "waiting": 1,
-      "updatedAt": "2026-12-25T20:10:44.197Z"
+      "updatedAt": "2026-12-25T21:14:40.723Z"
     },
     "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408": {
       "network": "mainnet",
       "vaultId": "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408",
       "waiting": 0,
-      "updatedAt": "2026-12-25T20:10:44.211Z"
+      "updatedAt": "2026-12-25T21:14:40.713Z"
     },
     "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375": {
       "network": "mainnet",
       "vaultId": "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375",
       "waiting": 0,
-      "updatedAt": "2026-12-25T20:10:44.323Z"
+      "updatedAt": "2026-12-25T21:14:40.850Z"
     },
     "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712": {
       "network": "mainnet",
       "vaultId": "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712",
       "waiting": 0,
-      "updatedAt": "2026-12-25T20:10:44.328Z"
+      "updatedAt": "2026-12-25T21:14:40.856Z"
     },
     "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5": {
       "network": "mainnet",
       "vaultId": "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5",
       "waiting": 0,
-      "updatedAt": "2026-12-25T20:10:44.201Z"
+      "updatedAt": "2026-12-25T21:14:40.729Z"
     },
     "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c": {
       "network": "mainnet",
       "vaultId": "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c",
       "waiting": 1,
-      "updatedAt": "2026-12-25T20:10:44.333Z"
+      "updatedAt": "2026-12-25T21:14:40.864Z"
     },
     "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed": {
       "network": "mainnet",
       "vaultId": "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed",
       "waiting": 1,
-      "updatedAt": "2026-12-25T20:10:44.207Z"
+      "updatedAt": "2026-12-25T21:14:40.736Z"
     }
   },
   "rewards": {
@@ -189,7 +189,7 @@
       "network": "mainnet",
       "vaultId": "081db9671c54ed088add8785ba666a793cc913aa3df0fed854f40450d5552408",
       "remaining": "0",
-      "updatedAt": "2026-12-25T20:10:44.037Z",
+      "updatedAt": "2026-12-25T21:14:40.541Z",
       "schedule": {
         "available": "0",
         "nextRelease": null
@@ -199,7 +199,7 @@
       "network": "mainnet",
       "vaultId": "0d7a591f871421d2197df91f0d02c4cd75942820e81dbaaee4089438a50dd375",
       "remaining": "6000",
-      "updatedAt": "2026-12-25T20:10:44.118Z",
+      "updatedAt": "2026-12-25T21:14:40.628Z",
       "schedule": {
         "available": "6000",
         "nextRelease": null
@@ -209,7 +209,7 @@
       "network": "mainnet",
       "vaultId": "0c5cc5c303dde881b8d78d02e45613f5437a0d6983e57df0401dbf97ef6de623",
       "remaining": "20000",
-      "updatedAt": "2026-12-25T20:10:44.042Z",
+      "updatedAt": "2026-12-25T21:14:40.547Z",
       "schedule": {
         "available": "20000",
         "nextRelease": null
@@ -219,7 +219,7 @@
       "network": "mainnet",
       "vaultId": "b518f1700b57d81b542acc7036c92ac4e52ff8a8d73146cf01141cc6b879e3e5",
       "remaining": "0",
-      "updatedAt": "2026-12-25T20:10:44.047Z",
+      "updatedAt": "2026-12-25T21:14:40.554Z",
       "schedule": {
         "available": "0",
         "nextRelease": null
@@ -229,7 +229,7 @@
       "network": "mainnet",
       "vaultId": "2997abe1f7e5df06dc6cc7f8dbd2b7a30568eceb1993757304c1aa4df35b7712",
       "remaining": "1000",
-      "updatedAt": "2026-12-25T20:10:44.128Z",
+      "updatedAt": "2026-12-25T21:14:40.647Z",
       "schedule": {
         "available": "1000",
         "nextRelease": null
@@ -239,7 +239,7 @@
       "network": "mainnet",
       "vaultId": "ae3b6272e0209433bbd1f9fa220f9a532fb07259d78945dab41ee5e09a2f832c",
       "remaining": "12000",
-      "updatedAt": "2026-12-25T20:10:44.132Z",
+      "updatedAt": "2026-12-25T21:14:40.641Z",
       "schedule": {
         "available": "12000",
         "nextRelease": null
@@ -249,7 +249,7 @@
       "network": "mainnet",
       "vaultId": "2ae45c0c19b8112d4e86babcecb506adf03a32b2b7bf7f54751f22205ac2e0ed",
       "remaining": "100000",
-      "updatedAt": "2026-12-25T20:10:44.052Z",
+      "updatedAt": "2026-12-25T21:14:40.560Z",
       "schedule": {
         "available": "100000",
         "nextRelease": null
