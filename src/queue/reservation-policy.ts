@@ -12,11 +12,13 @@ const cleanReview=(op:Operation)=>op.stage==='review'&&!op.raw&&!op.txid&&!op.si
  !op.history?.length&&!op.submissionObserved&&!legacyAnchors(op).length&&
  ['action','wallet-preparation','wallet-recovery'].includes(op.step);
 
-export const unsignedReview=(op:Operation)=>cleanReview(op)&&['unsigned','rejected'].includes(op.signing);
+// Only a structured refusal from the matching wallet response qualifies.
+const refusedInputs=(op:Operation)=>op.signing!=='signed'&&!!op.protectedInputs?.length;
+export const unsignedReview=(op:Operation)=>cleanReview(op)&&(['unsigned','rejected'].includes(op.signing)||refusedInputs(op));
 export const unknownSigning=(op:Operation)=>op.stage==='review'&&!op.raw&&
  ['requested','uncertain'].includes(op.signing);
 export const canReleaseReservation=(op:Operation)=>unknownSigning(op)&&cleanReview(op)&&
- !op.reservationReleased&&op.reservationEvidence?.kind==='verified-unspent-inputs';
+ !refusedInputs(op)&&!op.reservationReleased&&op.reservationEvidence?.kind==='verified-unspent-inputs';
 
 export function needsQueueRecovery(op:Operation){
  if(op.stage==='discarded')return false;

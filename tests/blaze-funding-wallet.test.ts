@@ -6,7 +6,7 @@ import {decodeRawTransaction,type ElectrumCore} from '../src/electrum-core.js';
 import {AssetWallet,type Operation,type Store} from '../src/v3/wallet.js';
 import {walletScript,type WalletKey} from '../src/transactions-core.js';
 import {utxo} from '../src/arena-core.js';
-import type {FundingReport} from '../src/v3/funding-report.js';
+import {reservesFunding,type FundingReport} from '../src/v3/funding-report.js';
 const publicKey=binToHex(new SignatureTemplate(new Uint8Array(32).fill(81)).publicKey),keys:WalletKey[]=[{publicKey,path:'receive',index:0}];
 const parameters={version:3 as const,stakingAsset:{kind:'bch' as const},rewardAsset:{kind:'bch' as const},epoch:1800000000,periodSeconds:100,periods:10,cap:1000n};
 function fixture(values=[50000n,50000n]){
@@ -14,7 +14,7 @@ function fixture(values=[50000n,50000n]){
  const tx={...decodeRawTransaction(raw),height:1,confirmations:200};
  const journal=new Map<string,Operation>(),store:Store={list:async()=>structuredClone([...journal.values()]),save:async op=>{journal.set(op.id,structuredClone(op));}};
  const transactions=new Map([[tx.txid,tx]]),coins=[utxo(tx,0),utxo(tx,1)];
- const provider={network:Network.REGTEST,endpoints:['mock://one','mock://two'],session:async<T>(work:()=>Promise<T>)=>work(),tip:async()=>({height:200,hash:'a'}),medianTime:async()=>1700000000,getUtxosForLockingBytecode:async()=>coins,transactionStatus:async(id:string)=>transactions.get(id)} as unknown as ElectrumCore;
+ const provider={network:Network.REGTEST,endpoints:['mock://one','mock://two'],session:async<T>(work:()=>Promise<T>)=>work(),tip:async()=>({height:200,hash:'a'}),medianTime:async()=>1700000000,classifyTipChange:async()=>'same',getUtxosForLockingBytecode:async()=>coins,transactionStatus:async(id:string)=>transactions.get(id)} as unknown as ElectrumCore;
  let report:FundingReport|undefined;return {wallet:new AssetWallet(provider,store,()=>{},r=>{report=r;}),report:()=>report!,journal,transactions,tx,coins};
 }
 test('new unsigned attempts and explicit refusals release funds, while uncertain authorizations block reuse',async()=>{
@@ -45,4 +45,13 @@ test('exact historical Cashonize cancellation releases the 809333-sat reservatio
  const next=await f.wallet.create(parameters,keys);assert.equal(next.creationMode,'direct');assert.equal(f.report().reserved,'0');assert.ok(f.journal.has(op.id));
  f.journal.set(op.id,{...op,signing:undefined,error:'Wallet authorization interrupted or refused: Error: Transaction outcome unknown, it may have been sent'});
  await assert.rejects(()=>f.wallet.create(parameters,keys),/reserved by an unresolved transaction/);assert.equal(f.report().reserved,'809333');assert.equal(f.report().available,'3000');
+});
+
+test('legacy saved Cashonize input refusals require the exact journal message and no submission evidence',async()=>{
+ const f=fixture(),op=await f.wallet.create(parameters,keys);
+ const refused={...op,signing:'requested' as const,error:'Wallet authorization interrupted or refused: Error: Transaction signing request aborted with error: input reserved by the wallet'};
+ assert.equal(reservesFunding(refused),false);
+ assert.equal(reservesFunding({...refused,error:refused.error+' (timeout)'}),true);
+ assert.equal(reservesFunding({...refused,acceptedAt:1}),true);
+ assert.equal(reservesFunding({...refused,raw:'bytes'}),true);
 });

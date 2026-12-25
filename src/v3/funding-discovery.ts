@@ -1,3 +1,4 @@
+import {protectedCoin} from '../funding-eligibility.js';
 import {timed} from '../operation-timing.js';
 import {verifiedProviders} from '../verified-providers.js';
 import {ChainExtension,type ElectrumCore} from '../electrum-core.js';
@@ -10,6 +11,7 @@ const hints=new WeakMap<ElectrumCore,Map<string,WalletCoin[]>>();
 export async function discoverFunding(p:ElectrumCore,keys:WalletKey[],enough:(coins:WalletCoin[])=>boolean|Promise<boolean>,progress?:(message:string)=>void){
  return timed(p,'funding-discovery',async()=>{
  if(!keys.length||keys.length>600||new Set(keys.map(k=>`${k.path}:${k.index}`)).size!==keys.length||keys.some(k=>!['receive','change','defi'].includes(k.path)||!Number.isInteger(k.index)||k.index<0||k.index>=200))throw Error('Invalid bounded wallet descriptor');
+ const identities=p.walletIdentities;
  const cache=hints.get(p)??new Map<string,WalletCoin[]>();hints.set(p,cache);
  const ordered=[...keys].sort((a,b)=>Number(!!cache.get(b.publicKey)?.length)-Number(!!cache.get(a.publicKey)?.length)||Number(!!b.fundingHint)-Number(!!a.fundingHint)||a.index-b.index||['receive','change','defi'].indexOf(a.path)-['receive','change','defi'].indexOf(b.path));
  const coins:WalletCoin[]=[],started=performance.now();let addresses=0;const queried:WalletKey[]=[];
@@ -25,7 +27,7 @@ export async function discoverFunding(p:ElectrumCore,keys:WalletKey[],enough:(co
     return {value,tip,identity:tip.hash+value.map(c=>coinIdentity(c.utxo)+':'+(c.utxo as {height?:number}).height).join('\n')};
   },{onProgress:progress,parallel:true});
   for(const key of batch)cache.set(key.publicKey,first!.filter(c=>c.publicKey===key.publicKey));
-  coins.push(...first!);addresses+=batch.length;queried.push(...batch);
+  coins.push(...first!.filter(c=>!protectedCoin(c.utxo,identities)));addresses+=batch.length;queried.push(...batch);
   progress?.(`Finding wallet funds… ${addresses}/${keys.length} addresses checked on two providers`);
   if(await enough(coins))break;
  }

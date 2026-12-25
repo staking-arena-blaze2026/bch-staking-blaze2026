@@ -5,7 +5,7 @@ import {activeNetwork} from './activeNetwork';
 import {useEffect,useRef} from 'react';
 import type {CreationQuote} from '../../src/queue/preparation';
 export interface ActionCosts {fee:string;walletDebit:string}
-interface ChangedCosts {action:'insert'|'claim';previous:ActionCosts;updated:ActionCosts}
+interface ChangedCosts {action:'insert'|'claim'|'cancel'|'withdraw';previous:ActionCosts;updated:ActionCosts}
 export interface PreparationConfirmation {tokenMetadata?:WalletRequestCheck['tokenMetadata'];quote:CreationQuote|ChangedCosts;completed?:number;spentFees?:string;respond:(proceed:boolean)=>void}
 /** Await a visible decision; no financial worker call occurs from the dialog. */
 export function confirmPreparation(quote:PreparationConfirmation['quote'],signal:AbortSignal,completed=0,spentFees='0',tokenMetadata?:PreparationConfirmation['tokenMetadata']):Promise<boolean>{
@@ -17,10 +17,11 @@ export function QueuePreparationDialog({request}:{request:PreparationConfirmatio
  const reserveAsset='rewardCategory' in q?categoryAsset(q.rewardCategory):undefined;
  const {assetAmount}=useAssetAmounts(activeNetwork,[reserveAsset]);
  if('action' in q){
-  const name=q.action==='insert'?'offer':'claim';
+  const name={insert:'offer',claim:'claim',cancel:'cancellation',withdraw:'withdrawal'}[q.action];
   const debit=(value:string)=>BigInt(value)<0n?(-BigInt(value)).toString()+' sats received':value+' sats spent';
   return <dialog ref={ref} className="wallet-dialog" aria-labelledby="preparation-heading" onCancel={e=>{e.preventDefault();request.respond(false);}}>
    <h2 id="preparation-heading">Review updated {name} costs</h2>
+   <p>One wallet approval is required.</p>
    <table><thead><tr><th scope="col">Cost</th><th scope="col">Previous</th><th scope="col">Updated</th></tr></thead>
     <tbody><tr><th scope="row">Network fee</th><td>{q.previous.fee} sats</td><td>{q.updated.fee} sats</td></tr>
     <tr><th scope="row">Net wallet BCH, including fee</th><td>{debit(q.previous.walletDebit)}</td><td>{debit(q.updated.walletDebit)}</td></tr></tbody></table>

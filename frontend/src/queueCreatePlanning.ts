@@ -15,7 +15,7 @@ export async function discoverQueueInputs(
  check:()=>void,
 ):Promise<{operation:Operation;descriptors:WalletKey[]}> {
  const preview=request.operation==='previewCreate';
- const preparing=preview||request.operation==='prepare';
+ const preparing=preview||request.operation==='prepare'||!!request.alternative;
  const kind=(request.intent as Intent|undefined)?.kind;
  const limits=preparing&&kind!=='recover'?[2,8,16,24,32,40]:[40];
  const discoveryId=crypto.randomUUID();

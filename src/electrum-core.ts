@@ -1,3 +1,4 @@
+import {IdentityIndex,protectionFlags} from './funding-eligibility.js';
 import {tickContext,transactionFinal} from './consensus-clock.js';
 import {excludedChipnetProvider} from './chipnet-policy.js';
 import { Buffer, hash256, sha256Bytes } from './bytes.js';
@@ -74,7 +75,10 @@ export class ElectrumCore implements NetworkProvider {
   private bytes={immutable:0};
   private signed=new Map<string,string>();
   // Isolated transports share only content-addressed or chain-anchored evidence.
-  private evidenceScope:object={};
+  private evidenceScope:{identities?:IdentityIndex}={};
+  // Opt in from wallet readers. Use the existing txid check, without
+  // fetching or decoding a transaction again to identify wallet outputs.
+  get walletIdentities(){return this.evidenceScope.identities??=new IdentityIndex();}
   get verificationScope(){return this.evidenceScope;}
   private shareEvidence(reader:ElectrumCore){
     reader.evidenceScope=this.evidenceScope;
@@ -260,7 +264,8 @@ export class ElectrumCore implements NetworkProvider {
     const identity=this.network+':'+this.endpoint+':'+txid;
     const raw = this.immutableRaw.get(identity) ?? this.signed.get(txid) ?? await this.request('blockchain.transaction.get', txid, false);
     if (typeof raw !== 'string' || raw.length/2 + this.rawBytes > this.maxRawBytes) throw Error('Raw transaction byte limit exceeded; snapshot withheld');
-    decodeRawTransaction(raw, txid);
+    const decoded=decodeRawTransaction(raw, txid);
+    this.evidenceScope.identities?.observe(decoded);
     if(!this.immutableRaw.has(identity)&&raw.length/2<=this.maxRawBytes){
       while(this.immutableRaw.size>=512||this.bytes.immutable+raw.length/2>this.maxRawBytes){const first=this.immutableRaw.keys().next().value;if(first===undefined)break;this.bytes.immutable-=this.immutableRaw.get(first)!.length/2;this.immutableRaw.delete(first);}
       this.immutableRaw.set(identity,raw);this.bytes.immutable+=raw.length/2;
@@ -331,6 +336,11 @@ export class ElectrumCore implements NetworkProvider {
       if (!row || !isHash(row.tx_hash) || !Number.isSafeInteger(row.tx_pos) || row.tx_pos < 0 || row.tx_pos > 0xffffffff ||
           !Number.isSafeInteger(row.height) || row.height < -1 || !Number.isSafeInteger(row.value) || row.value < 0) throw Error('Malformed reported UTXO');
       const coin = {txid:row.tx_hash, vout:row.tx_pos, height:row.height, satoshis:BigInt(row.value), lockingBytecode:script};
+      // Optional exclusions are one-way hints only. Standard Electrum
+      // responses do not report the wallet's private reservation state.
+      for (const flag of protectionFlags) {
+        if (row[flag] === true) Object.assign(coin, {[flag]:true});
+      }
       const token = row.token_data;
       if (token == null) return coin;
       if (!isHash(token.category) || typeof token.amount !== 'string' || !/^(0|[1-9][0-9]{0,18})$/.test(token.amount)) throw Error('Malformed reported token');

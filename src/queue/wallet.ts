@@ -1,10 +1,11 @@
+import {alternativeFunding,outpoint,protectedCoin,protectedFundingMessage} from '../funding-eligibility.js';
 import {canReleaseReservation,legacyAnchors,needsQueueRecovery,unknownSigning,unsignedReview} from './reservation-policy.js';
 import {boundedMap} from '../bounded-map.js';
 import {timed} from '../operation-timing.js';
 import {BchFundingError,TokenFundingError,errorMessage} from './funding.js';
 import {TransactionBuilder,placeholderP2PKHUnlocker,placeholderSignature,type SpendableUtxo} from 'cashscript';
 import {binToHex,hexToBin,decodeTransaction,hashTransaction,type Transaction} from '@bitauth/libauth';
-import {ChainExtension,type ElectrumCore} from '../electrum-core.js';
+import {ChainExtension,decodeRawTransaction,type ElectrumCore} from '../electrum-core.js';
 import {verifyCoins,verifyCoinsAcrossPeers,confirmedWalletTransaction,walletPeers} from '../electrum-wallet.js';
 import {walletAddress,walletScript,validateWalletSigned,type WalletKey,type WalletCoin,type BrowserPlan} from '../transactions-core.js';
 import {ProviderVerificationError,verifiedProviders} from '../verified-providers.js';
@@ -32,12 +33,18 @@ export interface Operation {
  step:'action'|'wallet-preparation'|'wallet-recovery';quote?:CreationQuote;completed?:number;spentFees?:string;parent?:string;next?:string;approved?:boolean;reservations?:SpendableUtxo[];plan:BrowserPlan;sources:SpendableUtxo[];rate:bigint;signedEvidence?:string;raw?:string;txid?:string;verifiedAt?:number;error?:string;
  config?:Config;offerId?:string;walletDebit?:string;
  submissionRecovery?:'waiting-verification'|'rebroadcast'|'inspect';submissionObserved?:boolean;
+ signingAttempt?:string;protectedInputs?:string[];refusedSets?:string[][];
  signing:'unsigned'|'requested'|'rejected'|'uncertain'|'signed';
 }
 export interface Store {list():Promise<Operation[]>;save(op:Operation):Promise<void>}
 export interface FundingEvidence {reported:string;available:string;reserved:string;restricted:string;eligibleGenesis:number;addresses:number;reservations:{id:string;step:string;txid?:string;satoshis:string;reason:string;reappeared?:boolean}[]}
 const reservationInputs=(op:Operation)=>[...op.sources,...(op.reservations??[]),...legacyAnchors(op)];
-const outpoint=(u:SpendableUtxo)=>u.txid+':'+u.vout;
+function refusalSets(op:Operation){
+ return [...(op.refusedSets??[]),...(op.protectedInputs?.length?[op.protectedInputs]:[])];
+}
+function protectedFundingFailure(){
+ return Object.assign(Error(protectedFundingMessage),{details:{code:'protected-funding'}});
+}
 function spendsSource(tx:{vin:{txid:string;vout:number}[]},sources:SpendableUtxo[]){
  return tx.vin.some(i=>sources.some(u=>i.txid===u.txid&&i.vout===u.vout));
 }
@@ -52,7 +59,7 @@ export async function warmQueueVerification(p:ElectrumCore,keys:WalletKey[],conf
  return timed(p,'background-verification',async()=>{
   const scripts=keys.slice(0,6).map(key=>walletScript(key.publicKey));
   const candidates=scripts.length?await p.session(()=>boundedMap(scripts,4,script=>p.reportedUtxosForLockingBytecode(script))):[];
-  const inputs=candidates.flat().filter(u=>!u.token?.nft).sort((a,b)=>a.satoshis>b.satoshis?-1:1).slice(0,16);
+  const inputs=candidates.flat().filter(u=>!protectedCoin(u,p.walletIdentities)).sort((a,b)=>a.satoshis>b.satoshis?-1:1).slice(0,16);
   const index=config&&new QueueIndexer(p,config);
   await verifyCoinsAcrossPeers(p,inputs,true,undefined,{verifyOrigin:index?(source,ancestry)=>index.authenticateOrigin(source,ancestry):undefined});
  });
@@ -132,9 +139,25 @@ export class QueueWallet {
    return points.size?[{op,points,reappeared:restored&&!needsQueueRecovery(op)}]:[];
   });
   const reserved=new Set(records.flatMap(r=>[...r.points]));
-  const available=coins.filter(c=>!reserved.has(outpoint(c.utxo))).sort((a,b)=>a.utxo.satoshis>b.utxo.satoshis?-1:1),sum=(cs:WalletCoin[])=>cs.reduce((n,c)=>n+c.utxo.satoshis,0n).toString();
+  const owner=keys.find(k=>k.path==='receive'&&k.index===0)!.publicKey;
+  const mine=list.filter(op=>op.owner?.publicKey===owner&&(!op.network||op.network===this.network()));
+  const groups=mine.flatMap(refusalSets);
+  const known=new Set(groups.filter(g=>g.length===1).map(g=>g[0]!));
+  const combinations=groups.filter(g=>g.length>1&&g.every(point=>live.has(point)));
+  const index=this.provider.walletIdentities;
+  // A previous shared vault can leave ordinary-looking BCH at output zero
+  // of its token genesis. Its signed bytes are already in this wallet's journal.
+  for(const op of mine)if(index&&op.raw&&op.txid&&live.has(op.txid+':0')&&!index.observed(op.txid)&&op.intent.kind==='create'&&op.step==='action'){
+   try{index.observe(decodeRawTransaction(op.raw,op.txid));}catch{/* Unverified records cannot identify an output. */}
+  }
+  let protectedFunds=false;
+  const available=coins.filter(({utxo})=>{
+   const point=outpoint(utxo);
+   if(protectedCoin(utxo,index)||known.has(point)){protectedFunds=true;return false;}
+   return !reserved.has(point);
+  }).sort((a,b)=>a.utxo.satoshis>b.utxo.satoshis?-1:1),sum=(cs:WalletCoin[])=>cs.reduce((n,c)=>n+c.utxo.satoshis,0n).toString();
   if(draft?.reservations?.length && available.length!==coins.length)throw Object.assign(Error('Reviewed funding is now reserved by another request. Recalculate the vault quote.'),{details:{code:'creation-quote-stale'}});
-  return {coins:available,scripts,rate,evidence:{reported:sum(coins),available:sum(available),reserved:sum(coins.filter(c=>reserved.has(outpoint(c.utxo)))),restricted:'0',eligibleGenesis:0,addresses:keys.length,reservations:records.map(({op:o,points,reappeared})=>({id:o.id,step:o.step,txid:o.txid,reappeared,reason:o.step==='wallet-preparation'?'Self-send outputs and funding are reserved for the approved creation continuation. Check the self-send status to release obsolete reservations.':legacyAnchors(o).length?(o.error?o.error+' ':'')+'Legacy seed/queue continuation references require manual inspection before release; historical fields and signed bytes are retained.':o.error??(!o.raw&&['unsigned','rejected'].includes(o.signing)?'Unsigned reviewed request. Discard it in Transaction recovery if no longer needed.':'Signed or uncertain wallet request. Inspect its independent transaction status and check Cashonize before retrying.'),satoshis:sum(coins.filter(c=>points.has(outpoint(c.utxo))))}))} satisfies FundingEvidence};
+  return {coins:available,scripts,rate,combinations,protectedFunds,evidence:{reported:sum(coins),available:sum(available),reserved:sum(coins.filter(c=>reserved.has(outpoint(c.utxo)))),restricted:'0',eligibleGenesis:0,addresses:keys.length,reservations:records.map(({op:o,points,reappeared})=>({id:o.id,step:o.step,txid:o.txid,reappeared,reason:o.step==='wallet-preparation'?'Self-send outputs and funding are reserved for the approved creation continuation. Check the self-send status to release obsolete reservations.':legacyAnchors(o).length?(o.error?o.error+' ':'')+'Legacy seed/queue continuation references require manual inspection before release; historical fields and signed bytes are retained.':o.error??(!o.raw&&['unsigned','rejected'].includes(o.signing)?'Unsigned reviewed request. Discard it in Transaction recovery if no longer needed.':'Signed or uncertain wallet request. Inspect its independent transaction status and check Cashonize before retrying.'),satoshis:sum(coins.filter(c=>points.has(outpoint(c.utxo))))}))} satisfies FundingEvidence};
  }
  /** Reserve real self-send outputs as soon as their immutable signed txid is
   * known. Original inputs alone cannot protect continuation after broadcast. */
@@ -236,7 +259,7 @@ export class QueueWallet {
   if(!op||op.owner?.publicKey!==owner||op.network&&op.network!==this.network()||
    op.stage==='discarded'||!inspect&&!needsQueueRecovery(op))return;
   if(release&&!canReleaseReservation(op))throw Error('This request is no longer eligible for release.');
-  if(unknownSigning(op)&&!op.reservationReleased)return this.reconcileUnknown(op,release);
+  if(unknownSigning(op)&&!op.reservationReleased&&!unsignedReview(op))return this.reconcileUnknown(op,release);
   if(op.raw)return this.reconcileReservation(op,!inspect,true);
  }
  async prepare(intent:Intent,keys:WalletKey[],previous?:Operation,continuation?:{id:string;parent:string;completed:number;spentFees:string;funding?:Operation},discoveryId?:string,creationReview?:'preview'|Operation):Promise<Operation>{
@@ -247,6 +270,7 @@ export class QueueWallet {
   if(intent.kind==='recover')return this.prepareRecovery(intent.operationId,keys,previous);
   const owner=keys.find(k=>k.path==='receive'&&k.index===0);if(!owner||previous&&previous.owner.publicKey!==owner.publicKey)throw Error('Resume with the original wallet');
   const id=previous?.id??continuation?.id??crypto.randomUUID(),inventory=await this.inventory(keys,id,undefined,discoveryId,typeof creationReview==='object'?creationReview:continuation?.funding),coins=inventory.coins;
+  if(!coins.length&&inventory.protectedFunds&&!inventory.evidence.reservations.length)throw protectedFundingFailure();
   if(intent.kind==='create'&&!coins.length){
    const e=inventory.evidence;throw Object.assign(Error(`Insufficient wallet funding. ${e.available} satoshis available; ${e.reserved} satoshis reserved. ${e.reservations.length?'Inspect Transaction recovery. Signed bytes and all reservations are retained.':'No funds found in the checked addresses.'}`),{details:{code:'creation-funding',...e},summary:e.reservations.length?`Saved transactions reserve ${e.reserved} satoshis needed to create this vault.`:'No usable funds found in the checked wallet addresses.'});
   }
@@ -257,11 +281,14 @@ export class QueueWallet {
    validateNewTime(intent.parameters.interval,this.network(),'Interval');
    let sequence:ReturnType<typeof creationSequence>;
    try{
-    const key=json({parameters:intent.parameters,coins,owner,rate});
+    const key=json({parameters:intent.parameters,coins,owner,rate,combinations:inventory.combinations});
     if(discoveryId&&this.preliminary?.scope===discoveryId&&this.preliminary.key===key){sequence=this.preliminary.sequence;this.provider.onTiming?.({stage:'preparation-plan-reused',milliseconds:0,requests:{},ok:true,repeatedRequestsAvoided:1});}
-    else {sequence=await timed(this.provider,'preparation-planning',async()=>creationSequence(intent.parameters,coins,owner,this.provider,rate));if(discoveryId)this.preliminary={scope:discoveryId,key,sequence};}
+    else {sequence=await timed(this.provider,'preparation-planning',async()=>alternativeFunding(coins,inventory.combinations,
+     available=>creationSequence(intent.parameters,available,owner,this.provider,rate),
+     sequence=>sequence.preparations[0]?.selected??sequence.selected,sequence=>sequence.quote.approvals));if(discoveryId)this.preliminary={scope:discoveryId,key,sequence};}
    }catch(error){
     if(!/Insufficient|funding|dust/i.test(errorMessage(error)))throw error;
+    if(inventory.protectedFunds&&!inventory.evidence.reservations.length)throw protectedFundingFailure();
     const e=inventory.evidence,p=intent.parameters;
     e.eligibleGenesis=coins.filter(c=>!c.utxo.token&&c.utxo.vout===0&&![q.ZERO,p.stakingCategory,p.rewardCategory].includes(c.utxo.txid)).length;
     e.restricted=coins.filter(c=>c.utxo.token&&c.utxo.token.category!==p.rewardCategory).reduce((n,c)=>n+c.utxo.satoshis,0n).toString();
@@ -281,6 +308,8 @@ export class QueueWallet {
   }else {
    try{
    const index=new QueueIndexer(this.provider,intent.config),c=index.context();config=intent.config;
+   const select=<T>(asset:string,amount:bigint,build:(cs:WalletCoin[])=>T)=>alternativeFunding(
+    coins,inventory.combinations,available=>this.select(available,asset,amount,build),()=>selected);
    // Withdrawals are independent of the standing queue; claims need only its head.
    const snapshot=intent.kind==='cancel'?await index.reportedQueue():undefined;
    const head=intent.kind==='claim'?await index.reportedHead():undefined;
@@ -292,7 +321,7 @@ export class QueueWallet {
     if(intent.terms.reward>q.readState(c,queue.vault).reserve)throw Error('Reward request can never be funded by the remaining reserve');
     const position=insertionPoint(queue,intent.terms);
     if(position.controller!==queue.vault)referenceVault=queue.vault;
-    const inserted=this.select(coins,c.p.stakingCategory,intent.terms.stake,cs=>{const result=q.insert(c,position.controller,position.authority,intent.terms,authorization,cs.map(c=>this.funding(c)),rate);selected=cs;return result;});built=inserted;offerId=inserted.offer.id;label='Register offer';
+    const inserted=select(c.p.stakingCategory,intent.terms.stake,cs=>{const result=q.insert(c,position.controller,position.authority,intent.terms,authorization,cs.map(c=>this.funding(c)),rate);selected=cs;return result;});built=inserted;offerId=inserted.offer.id;label='Register offer';
    }else {
 
     if(intent.kind==='withdraw'){
@@ -301,7 +330,7 @@ export class QueueWallet {
      const entry=reported??legacy,locked=entry?.locked;
      if(!entry||!locked)throw Error('Stake allocation has not matured');
      quotedTip=reported?.tip;
-     built=this.select(coins,q.ZERO,0n,cs=>{selected=cs;return q.withdraw(c,entry.offer,locked,authorization,cs.map(c=>this.funding(c)),rate);});
+     built=select(q.ZERO,0n,cs=>{selected=cs;return q.withdraw(c,entry.offer,locked,authorization,cs.map(c=>this.funding(c)),rate);});
      offerId=entry.offer.id;label='Get matured stake back';
     }else {
      const position=intent.kind==='claim'?{controller:head!.vault,node:head!.node}:cancellationPoint(snapshot!,intent.offerId);if(!position)throw Error('Queue is empty');
@@ -309,11 +338,12 @@ export class QueueWallet {
      const action=!head?1:offer.reward>head.state.reserve?3:2;
      const reserve=action===2&&c.p.rewardCategory!==q.ZERO?await index.reportedAssetInput(head!.state.reserve):undefined;
      if(action===2&&q.rewardStatus(c.p,head!.state,offer.reward,head!.clock.mtp-1)!=='available')throw Error('Rewards await the next scheduled release');
-     built=this.select(coins,q.ZERO,0n,cs=>{selected=cs;return q.remove(c,position.controller,position.node,action,cs.map(c=>this.funding(c)),action===1?authorization:undefined,escrow,reserve,action===2?head!.clock.mtp-1:0,rate);});authorize=action===1;offerId=offer.id;label=action===3?'Return unfundable head stake to its owner':action===2?'Pay head reward and create independent stake lock':'Cancel offer and return its complete stake';
+     built=select(q.ZERO,0n,cs=>{selected=cs;return q.remove(c,position.controller,position.node,action,cs.map(c=>this.funding(c)),action===1?authorization:undefined,escrow,reserve,action===2?head!.clock.mtp-1:0,rate);});authorize=action===1;offerId=offer.id;label=action===3?'Return unfundable head stake to its owner':action===2?'Pay head reward and create independent stake lock':'Cancel offer and return its complete stake';
     }
    }
    }catch(error){
     if(!/Insufficient|funding/i.test(errorMessage(error)))throw error;
+    if(inventory.protectedFunds&&!inventory.evidence.reservations.length)throw protectedFundingFailure();
     const e=inventory.evidence,asset=intent.kind==='insert'?intent.config.parameters.stakingCategory:q.ZERO;
     const eligible=coins.filter(c=>!c.utxo.token||asset!==q.ZERO&&c.utxo.token.category===asset),available=eligible.reduce((n,c)=>n+c.utxo.satoshis,0n).toString();
     throw Object.assign(new Error(`${errorMessage(error)}. ${available} satoshis are reported in unreserved inputs eligible for this action across ${e.addresses} supplied addresses; ${e.reserved} satoshis are excluded by unresolved reservations. ${e.reservations.length?'Inspect Transaction recovery before retrying. ':''}Add BCH or the required asset to the connected wallet, check its exposed addresses, then retry. No new transaction was signed during this preflight.`),{details:{code:'action-funding',operation:intent.kind,...e,tokenBalance:error instanceof TokenFundingError?error.balance:undefined,eligibleAvailable:available,required:error instanceof BchFundingError?error.required.toString():undefined}});
@@ -331,9 +361,11 @@ export class QueueWallet {
   // A watch-only quote expires with the page. It cannot reserve inputs, be
   // resumed from history, or carry authorization across a wallet reconnect.
   if(creationReview==='preview')return op;
+  if(previous)op.refusedSets=refusalSets(previous);
   const seal=this.seal(op);
   if(creationReview)op.approved=seal===this.seal(creationReview);
-  else if(previous&&intent.kind==='create')op.approved=!!previous.approved&&seal===this.seal(previous);
+  else if(previous&&intent.kind==='create')op.approved=!!previous.approved&&(seal===this.seal(previous)||
+   refusalSets(previous).length>0&&json(previous.quote)===json(quote));
   await this.store.save(op);this.reviewed.set(id,{seal,tip:quotedTip?.hash,height:quotedTip?.height});return op;
  }
  async confirm(id:string){const op=await this.get(id);if(op.stage!=='review'||op.signing!=='unsigned'||!this.reviewed.has(id))throw Error('Fresh preparation review required');op.approved=true;await this.store.save(op);return op;}
@@ -407,6 +439,13 @@ export class QueueWallet {
    if(op.recovery)await this.checkRecoveryTarget(op);
    await this.withStableTip(async()=>{
     const clock=await this.verifySelection(op);
+    const held=(op.reservations??op.sources).filter(u=>this.provider.walletIdentities?.holds(u));
+    if(held.length){
+     op.refusedSets=[...(op.refusedSets??[]),...held.map(u=>[outpoint(u)])];
+     op.signing='rejected';op.error='Wallet identity output excluded from funding.';
+     await this.store.save(op);
+     throw Object.assign(Error(op.error),{details:{code:'protected-input'}});
+    }
     const {tip,height}=evidence;
     if(tip&&height!==undefined&&clock.hash!==tip){
      const movement=await this.provider.session(()=>this.provider.classifyTipChange({hash:tip,height}),clock.peer);
@@ -422,17 +461,29 @@ export class QueueWallet {
   const op=await this.get(id),evidence=this.reviewed.get(id);
   const fresh=()=>!!evidence&&this.reviewed.get(id)===evidence&&evidence.seal===this.seal(op)&&!!op.verifiedAt&&evidence.authorizedAt!==undefined&&Date.now()-op.verifiedAt>=0&&Date.now()-op.verifiedAt<=10000&&performance.now()-evidence.authorizedAt<=10000;
   if(op.raw||!['unsigned','rejected'].includes(op.signing)||!fresh())throw Error('Fresh queue authorization required');
-  op.signing='requested';await this.store.save(op);
+  op.signingAttempt=crypto.randomUUID();op.signing='requested';await this.store.save(op);
   if(!fresh()){op.signing='rejected';op.verifiedAt=undefined;await this.store.save(op);throw Error('Fresh queue authorization required');}
   return op;
  }
- async signingFailed(id:string,rejected:boolean,notRequested=false){
+ async signingFailed(id:string,rejected:boolean,notRequested=false,protectedInput=false,attempt?:string){
   const op=await this.get(id);
-  if(!unknownSigning(op)||op.signedEvidence||op.txid||op.submissionObserved)return op;
+  if(op.stage!=='review'||op.raw||op.txid||op.signedEvidence||op.submissionObserved||
+     attempt!==undefined&&attempt!==op.signingAttempt||
+     !(op.signing==='requested'||op.signing==='uncertain'&&attempt&&rejected))return op;
   this.reviewed.delete(id);
   op.signing=rejected||notRequested?'rejected':'uncertain';
   op.error=notRequested?'Authorization cancelled before wallet prompt':rejected?'Wallet explicitly refused signing':'Signing status unknown; funding remains reserved';
-  await this.store.save(op);return op;
+  if(rejected&&protectedInput&&!notRequested){
+   // Input zero can be a covenant authorization rather than a funding coin.
+   op.protectedInputs=op.sources.filter((u,i)=>{
+    const signer=op.plan.signers[i];
+    return signer&&u.lockingBytecode===walletScript(signer);
+   }).map(outpoint);
+   op.error='Cashonize refused a protected wallet input before signing.';
+   op.reservationEvidence=undefined;
+  }
+  await this.store.save(op);
+  return op;
  }
  private validateSigned(op:Operation,raw:string){
   return validateWalletSigned(op.plan,raw,{height:0xffffffff,mtp:0xffffffff},(raw,_sources,_clock,fee)=>{
@@ -679,7 +730,7 @@ export class QueueWallet {
   }
   return save('waiting-verification','Waiting for network verification…');
  }
- async resume(id:string,keys:WalletKey[],retry=false){
+ async resume(id:string,keys:WalletKey[],retry=false,discoveryId?:string){
   const stored=(await this.store.list()).find(o=>o.id===id);
   if(!stored)throw Error('Unknown queue operation');
   if(stored.owner.publicKey!==keys.find(k=>k.path==='receive'&&k.index===0)?.publicKey)throw Error('Resume with the original wallet');
@@ -690,8 +741,8 @@ export class QueueWallet {
   }
   if(!['action','wallet-preparation','wallet-recovery'].includes(stored.step))return this.reconcileReservation(stored);
   if(!stored.raw){
-   if(stored.signedEvidence||!['unsigned','rejected'].includes(stored.signing))throw Error('Signing status unknown; retain the journal and inspect the wallet before retrying');
-   return this.prepare(stored.intent,keys,stored);
+   if(stored.signedEvidence||stored.txid||stored.submissionObserved||!['unsigned','rejected'].includes(stored.signing))throw Error('Signing status unknown; retain the journal and inspect the wallet before retrying');
+   return this.prepare(stored.intent,keys,stored,undefined,discoveryId);
   }
   const op=await this.reconcileSubmission(stored);
   if(!retry||op.submissionRecovery!=='rebroadcast')return op;

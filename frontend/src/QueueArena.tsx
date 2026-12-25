@@ -28,7 +28,7 @@ import {queueCount,rememberQueueCount,setQueueCountError} from './queueCounts';
 import {deriveWalletKey} from './walletDerivation';
 import {queueArchiveStore} from './queueArchiveStore';
 import {canReleaseReservation,needsQueueRecovery,unknownSigning,unsignedReview} from '../../src/queue/reservation-policy';
-type FundingDetails={code?:string;operation?:Intent['kind'];reserved?:string;reservations?:{id:string;step:string;reappeared?:boolean}[];tokenBalance?:{category:string;required:bigint;available:bigint};operationId?:string;verification?:string};
+type FundingDetails={code?:string;previous?:{fee:string;walletDebit:string};epoch?:number;operation?:Intent['kind'];reserved?:string;reservations?:{id:string;step:string;reappeared?:boolean}[];tokenBalance?:{category:string;required:bigint;available:bigint};operationId?:string;verification?:string};
 type Snapshot=Awaited<ReturnType<QueueIndexer['reportedDisplay']>>;
 type Owned=Awaited<ReturnType<QueueIndexer['archive']>>['rows'];
 const encode=(v:unknown)=>JSON.stringify(v,(_,x)=>typeof x==='bigint'?x.toString():x);
@@ -775,12 +775,14 @@ export default function QueueArena(){
   requestRefresh(version=>version+1);
   await operations().catch(()=>{/* The result remains available until the journal can be read. */});
  }catch(e){
-  showFailure(e);setMessage('');
   const details=(e as {details?:FundingDetails})?.details;
+  if(details?.code==='protected-input')details.epoch=capturedEpoch;
+  showFailure(e);setMessage('');
   const verification=details?.verification??(/conflicting blockchain evidence|known double.spend|competing spend|reorganization/i.test(errorMessage(e))?'conflict':
    /electrum.*(?:provider|connection|timeout)|provider unavailable|verified provider|network verification|timed out|tip changed/i.test(errorMessage(e))?'unavailable':undefined);
   const saved=await operations().catch(()=>undefined);
-  if(recoveringSubmission)setInterrupted({route,id:details?.operationId??steps?.at(-1)?.id,intent:interruptedIntent,verification,
+  if(details?.code==='protected-input')setInterrupted(undefined);
+  else if(recoveringSubmission)setInterrupted({route,id:details?.operationId??steps?.at(-1)?.id,intent:interruptedIntent,verification,
    preflight:!!saved&&!!interruptedIntent&&!details?.operationId&&(verification==='unavailable'||verification==='synchronizing')});
  }finally{working.current=false;setBusy(false);}}
  const prepare=(intent:Intent)=>{
@@ -889,6 +891,8 @@ export default function QueueArena(){
    if(recoverySequence)void act({operation:'resume',id:recoverySequence[0]!.id,retry:true,recoverSubmission:true},recoverySequence);
    else if(activeInterruption?.intent)void prepare(activeInterruption.intent);
   }}>{submissionKind==='create'?'Resume Vault Creation':'Resume Offer Submission'}</button>:null;
+ const refused=actionDetails?.code==='protected-input'&&actionDetails.epoch===formEpoch.current?
+  ops.find(o=>o.id===actionDetails.operationId&&o.signing==='rejected'&&o.owner.publicKey===owner&&!needsQueueRecovery(o)):undefined;
  const showActionError=!!actionError&&messageRoute.current===route;
  const matchingRecovery=!!recoveryTarget&&!!draftIntent&&encode(recoveryTarget.intent)===encode(draftIntent);
  const continuingSubmission=matchingRecovery&&!publicRecovery&&!inspectOnly;
@@ -900,7 +904,11 @@ export default function QueueArena(){
   {showActionError?<div role="alert" className="transaction-error">
    <p>{actionError}</p>{inlineRelease}
    {inspectOnly&&inspectionReason&&inspectionReason!==actionError&&<p>{inspectionReason}</p>}
-   <div className="transaction-error-actions">{resumeAction}<button type="button" onClick={()=>{setActionError('');setActionTechnical('');setActionDetails(undefined);}}>Dismiss Transaction Error</button></div>
+   <div className="transaction-error-actions">{refused?
+    <button type="button" className="v3-primary" disabled={busy||!canRequest} onClick={()=>{
+     setReview(undefined);
+     void act({operation:'resume',id:refused.id,intent:refused.intent,alternative:actionDetails?.previous});
+    }}>Try alternative inputs</button>:resumeAction}<button type="button" onClick={()=>{setActionError('');setActionTechnical('');setActionDetails(undefined);}}>Dismiss Transaction Error</button></div>
    {oldRequests.map(o=><button key={o.id} type="button" disabled={busy||!canRequest} onClick={()=>void prepare({kind:'recover',operationId:o.id})}>Resolve old request</button>)}
    {unsignedRequests.map(o=><button key={o.id} type="button" disabled={busy} onClick={()=>void cancelUnsigned(o.id)}>Cancel unsigned request</button>)}
    {otherReservations.map(o=><button key={o.id} type="button" disabled={busy} onClick={()=>void checkReservation(o.id)}>Check reserved transaction</button>)}

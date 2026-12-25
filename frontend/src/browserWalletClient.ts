@@ -1,7 +1,7 @@
 import {categoryAsset,tokenAsset,bchAsset} from './assetAmounts';
 import {loadWalletAmountReview,stakingReviewAmounts} from './walletAmountReview';
 import {activeNetwork,networkLeaving} from './activeNetwork';
-import {signWithRefusalEvidence,ExplicitWalletRefusal} from './walletSigning';
+import {signWithRefusalEvidence,ExplicitWalletRefusal,ProtectedInputRefusal} from './walletSigning';
 import {checkedWalletKey,walletChains} from './walletDerivation';
 import {walletDiagnostic} from './usePersistentWallet';
 import {v3Call} from './v3Client';
@@ -168,7 +168,22 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
     }
     if(typeof result?.step==='string'&&!['action','wallet-preparation','wallet-recovery'].includes(result.step))return result;
     let approval=(result?.completed??0)+(result?.raw?1:0),total=(result?.completed??0)+(result?.quote?.approvals??1);
-    let previousCosts:ActionCosts|undefined;
+    let previousCosts=intent.alternative as ActionCosts|undefined;
+    let retriedProtected=!!previousCosts;
+    const replaceProtected=async()=>{
+     guard();
+     retriedProtected=true;
+     progress('Cashonize protects a selected input. Finding alternative funding…');
+     const previous=result;
+     previousCosts={fee:previous.plan.fee,walletDebit:previous.walletDebit};
+     ({operation:result,descriptors}=await discoverQueueInputs({
+      operation:'resume',intent:previous.intent,id:previous.id,alternative:previousCosts
+     },keys,liveKey,guard));
+     signatureRequested=false;
+     guard();
+     approval=result.completed??0;
+     total=approval+(result.quote?.approvals??1);
+    };
     for(;;){
     guard();
     if(result?.submissionRecovery==='inspect'||result?.submissionRecovery==='waiting-verification')return result;
@@ -179,14 +194,14 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
     }
     if(result?.stage!=='review'||!result.plan)return result;
     const action=result.intent?.kind;
-    if(action==='insert'||action==='claim'){
+    if(action==='insert'||action==='claim'||action==='cancel'||action==='withdraw'){
      window.dispatchEvent(new CustomEvent('arena-queue-review',{detail:result}));
      const costs={fee:result.plan.fee,walletDebit:result.walletDebit};
      const previous=previousCosts;
      if(previous&&(costs.fee!==previous.fee||costs.walletDebit!==previous.walletDebit)){
       progress('Waiting for your review of updated costs');
       const proceed=await measure('user-confirmation',()=>confirmPreparation({action,previous,updated:costs},signing.signal));guard();
-      if(!proceed)throw Error(action==='insert'?'Offer cancelled.':'Claim cancelled.');
+      if(!proceed)throw Error(action==='insert'?'Offer cancelled.':action==='claim'?'Claim cancelled.':'Transaction cancelled.');
      }
      previousCosts=costs;
     }
@@ -210,6 +225,9 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
     progress('Checking wallet inputs and current fee policy before approval…');
     let authorized;try{authorized=await measure('signing-authorization',()=>queueCall({operation:'authorize',id:result.id}));}catch(error){
      const details=(error as {details?:{code?:string;verification?:string}}).details;
+     if(details?.code==='protected-input'&&action!=='recover'&&!retriedProtected){
+      await replaceProtected();continue;
+     }
      // A continuation is bound to an already signed preparation. Never
      // automatically replace it with a new funding plan during propagation.
      if(result.parent||details?.verification==='conflict')throw error;
@@ -229,19 +247,30 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
     const remaining=intent.recoverSubmission===true?(result.step==='wallet-preparation'?' · A wallet self-send is needed to prepare a funding output.':
      action==='create'?' · The final transaction creates the vault and funds its reward reserve.':
      action==='insert'?' · The transaction registers the offer and commits its stake.':''):'';
+    const attempt=(await queueCall({operation:'beginSigning',id:result.id}))?.signingAttempt;
     try{
-     await queueCall({operation:'beginSigning',id:result.id});
      progress('Requesting Cashonize approval '+(++approval)+' of '+total+' · '+(review.label??authorized.plan.label)+remaining);
      guard();
      if(Date.now()-authorized.verifiedAt<0||Date.now()-authorized.verifiedAt>10000)throw Error('Queue approval requires fresh verified inputs');
      if(JSON.stringify(getManager().getSessionPaths())!==session)throw Error('Wallet changed before queue signing');
-    }catch(error){await queueCall({operation:'signingFailed',id:result.id,rejected:true,notRequested:true}).catch(()=>{});throw error;}
+    }catch(error){await queueCall({operation:'signingFailed',id:result.id,rejected:true,notRequested:true,...(attempt?{attempt}:{})}).catch(()=>{});throw error;}
     if(approval===1)window.dispatchEvent(new CustomEvent('arena-wallet-timing',{detail:{stage:'until-first-approval',milliseconds:performance.now()-started}}));
     const signingId=String(result.id);
+    const recordFailure=(error:unknown)=>queueCall({operation:'signingFailed',id:signingId,rejected:error instanceof ExplicitWalletRefusal,
+     ...(attempt?{attempt}:{}),...(error instanceof ProtectedInputRefusal?{protectedInput:true}:{})});
     let signed;signatureRequested=true;try{signed=await measure('wallet-signing',()=>signWithRefusalEvidence(getManager(),{transaction:wizardWireTransaction(review.request),inputPaths:authorized.plan.inputPaths},{signal:signing.signal},async raw=>{
      try{await queueCall({operation:'retain',id:signingId,raw});progress('Late signed response saved. Inspect transaction recovery before continuing.');}
      catch(error){progress('A signed wallet response arrived, but recovery storage failed. Keep this page open and inspect transaction recovery.');throw error;}
-    }));}catch(error){await queueCall({operation:'signingFailed',id:result.id,rejected:error instanceof ExplicitWalletRefusal}).catch(()=>{});throw error;}
+    },async refusal=>{
+     if(attempt)await recordFailure(refusal);
+    }));}catch(error){
+     const failed=await recordFailure(error);
+     if(error instanceof ProtectedInputRefusal&&failed?.signing==='rejected'&&failed.protectedInputs?.length&&action!=='recover'){
+      if(!retriedProtected){await replaceProtected();continue;}
+      Object.assign(error,{details:{code:'protected-input',previous:{fee:result.plan.fee,walletDebit:result.walletDebit}}});
+     }
+     throw error;
+    }
     if(!signed.signedTransaction)throw Error('Signing status unknown; check transaction recovery');
     window.dispatchEvent(new CustomEvent('arena-wallet-progress',{detail:'Verifying signed transaction…'}));
     await measure('signed-transaction-verification',()=>queueCall({operation:'retain',id:result.id,raw:signed.signedTransaction}));guard();

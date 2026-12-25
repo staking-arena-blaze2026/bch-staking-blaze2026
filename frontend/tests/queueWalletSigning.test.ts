@@ -121,7 +121,7 @@ it('releases a provably unsigned plan when intent changes during verification',a
 
 for(const selected of ['mainnet','chipnet'])it(selected+': journals a late authenticated signature event after SDK abort without broadcasting',async()=>{
  const {wallet,manager,events}=setup(selected);
- manager.signTransaction.mockImplementation(async()=>{manager.emit('messagesent',{action:'sign_transaction_request',sequence:17});manager.emit('reconnecting');throw new DOMException('Session interrupted','AbortError');});
+ manager.signTransaction.mockImplementation(async(...args:unknown[])=>{manager.emit('messagesent',{...args[0] as object,action:'sign_transaction_request',sequence:17});manager.emit('reconnecting');throw new DOMException('Session interrupted','AbortError');});
  try{
   await expect(wallet.queue!({operation:'prepare'})).rejects.toThrow('Session interrupted');
   manager.emit('messagereceived',{action:'sign_transaction_response',sequence:17,signedTransaction:'late signed bytes'});
@@ -256,4 +256,62 @@ it.each(['insert','claim'])('shows a provisional %s estimate and requests a deci
   window.removeEventListener('arena-preparation-confirm',decide);
   wallet.close?.();
  }
+});
+
+it('records authenticated protected-input refusal and reviews alternative withdrawal costs before another signature',async()=>{
+ const {wallet,manager,plan,events}=setup();
+ const original=vi.mocked(queueCall).getMockImplementation()!;
+ const intent={kind:'withdraw'};
+ vi.mocked(queueCall).mockImplementation(async(i,...args)=>{
+  if(i.operation==='prepare'||i.operation==='resume')return {id:'withdraw',stage:'review',intent,plan:{...plan,fee:i.operation==='prepare'?'100':'150'},walletDebit:'-200'};
+  if(i.operation==='beginSigning')return {signingAttempt:'attempt'};
+  if(i.operation==='signingFailed')return {signing:'rejected',protectedInputs:['outpoint']};
+  return original(i,...args);
+ });
+ manager.signTransaction.mockImplementation(async(...args:unknown[])=>{
+  manager.emit('messagesent',{...args[0] as object,action:'sign_transaction_request',sequence:1});
+  const error='Transaction signing request aborted with error: input reserved by the wallet';
+  manager.emit('messagereceived',{action:'sign_transaction_response',sequence:1,error});
+  throw Error(error);
+ });
+ const decide=vi.fn((e:Event)=>(e as CustomEvent).detail.respond(false));
+ window.addEventListener('arena-preparation-confirm',decide);
+ try{
+  const previous={fee:'100',walletDebit:'-200'};
+  await expect(wallet.queue!({operation:'prepare',intent})).rejects.toThrow('cancelled');
+  expect(queueCall).toHaveBeenCalledWith({operation:'signingFailed',id:'withdraw',attempt:'attempt',rejected:true,protectedInput:true});
+  expect(queueCall).toHaveBeenCalledWith(expect.objectContaining({operation:'resume',intent,id:'withdraw',alternative:previous}),expect.any(Array));
+  expect(decide).toHaveBeenCalledOnce();
+  expect((decide.mock.calls[0]![0] as CustomEvent).detail.quote).toEqual({action:'withdraw',previous,updated:{fee:'150',walletDebit:'-200'}});
+  expect(manager.signTransaction).toHaveBeenCalledOnce();
+  expect(events).not.toContain('submit');
+ }finally{window.removeEventListener('arena-preparation-confirm',decide);wallet.close?.();}
+});
+
+it.each([false,true])('replans a refused vault once, preserving terms and stopping on a second refusal (%s)',async twice=>{
+ const {wallet,manager,plan,events}=setup('chipnet');
+ const intent={kind:'create',parameters:{releases:5,cap:2000n,stakingCategory:'0'.repeat(64),rewardCategory:'0'.repeat(64)}};
+ const original=vi.mocked(queueCall).getMockImplementation()!;
+ let attempts=0;
+ vi.mocked(queueCall).mockImplementation(async(i,...args)=>{
+  if(i.operation==='prepare'||i.operation==='resume')return {id:'vault',stage:'review',intent,plan,approved:true,quote:{transactions:1,approvals:1}};
+  if(i.operation==='beginSigning')return {signingAttempt:String(++attempts)};
+  if(i.operation==='signingFailed')return {signing:'rejected',protectedInputs:['coin:0']};
+  return original(i,...args);
+ });
+ manager.signTransaction.mockImplementation(async(...args:unknown[])=>{
+  if(attempts===2&&!twice)return {signedTransaction:'revised'};
+  manager.emit('messagesent',{...args[0] as object,action:'sign_transaction_request',sequence:attempts});
+  const error='Transaction signing request aborted with error: input reserved by the wallet';
+  manager.emit('messagereceived',{action:'sign_transaction_response',sequence:attempts,error});
+  throw Error(error);
+ });
+ try{
+  const result=wallet.queue!({operation:'prepare',intent});
+  if(twice)await expect(result).rejects.toMatchObject({details:{code:'protected-input'}});
+  else await expect(result).resolves.toMatchObject({stage:'pending'});
+  expect(attempts).toBe(2);
+  expect(vi.mocked(queueCall).mock.calls.filter(([i])=>i.operation==='resume').map(([i])=>i.intent)).toEqual([intent]);
+  expect(events.filter(e=>e==='submit')).toHaveLength(twice?0:1);
+ }finally{wallet.close?.();}
 });

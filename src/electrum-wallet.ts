@@ -26,6 +26,9 @@ export async function confirmedWalletTransaction(p:ElectrumCore,id:string,retain
  },{parallel:true});
 }
 class ChangedWalletInput extends Error {}
+class ImmatureCoinbase extends Error {
+ constructor(readonly txid:string){super('Immature coinbase input');}
+}
 type VerifyOrigin=(source:ElectrumCore,ancestry:ReturnType<typeof ancestryVerifier>)=>Promise<void>;
 
 /** Verify supplied public source coins against raw transactions, token UTXOs, proofs and linked tip headers. */
@@ -56,7 +59,7 @@ export async function verifyCoins(p:ElectrumCore,coins:SpendableUtxo[],peer:stri
    transactions.set(coin.txid,status);
   }
   if(!allowUnconfirmed&&status.confirmations<=0)throw Error('Only confirmed wallet/covenant inputs may be spent');
-  if(status.vin?.length===1&&status.vin[0].vout===0xffffffff&&/^0+$/.test(status.vin[0].txid)&&!matureCoinbase(status.height,context))throw Error('Immature coinbase input');
+  if(status.vin?.length===1&&status.vin[0].vout===0xffffffff&&/^0+$/.test(status.vin[0].txid)&&!matureCoinbase(status.height,context))throw new ImmatureCoinbase(coin.txid);
   if(coinIdentity(utxo(status,coin.vout))!==coinIdentity(coin))throw new ChangedWalletInput('Source-output proof mismatch');
  }
  await verifyOrigin?.(p,ancestry);
@@ -65,8 +68,10 @@ export async function verifyCoins(p:ElectrumCore,coins:SpendableUtxo[],peer:stri
 }
 export async function verifyCoinsAcrossPeers(p:ElectrumCore,coins:SpendableUtxo[],allowUnconfirmed=false,progress?:(message:string)=>void,options:{verifyOrigin?:VerifyOrigin;readFeeRate?:(source:ElectrumCore)=>Promise<bigint>}={}) {
  let changedInput=false;
+ const immature=new Map<string,string>();
  try {
   return await verifiedProviders(p,walletPeers(p),async (peer,source,initial)=>{
+   immature.delete(peer);
    let value,feeRate:bigint|undefined;
    try {
     value=await verifyCoins(source,coins,peer,allowUnconfirmed,async(p,ancestry)=>{
@@ -76,11 +81,17 @@ export async function verifyCoinsAcrossPeers(p:ElectrumCore,coins:SpendableUtxo[
    }
    catch(error){
     if(error instanceof ChangedWalletInput)changedInput=true;
+    if(error instanceof ImmatureCoinbase)immature.set(peer,initial.hash+':'+error.txid);
     throw error;
    }
    return {value:{...value,feeRate},tip:initial,identity:json({hash:value.hash,mtp:value.mtp,ticks:value.nextBlockTicks,ancestry:value.ancestry,feeRate})};
   },{onProgress:progress,parallel:true});
  }catch(error){
+  // Preserve a specific exclusion when all providers identified the same
+  // immature input at the same tip. Never retry around a chain conflict.
+  if(error instanceof ProviderVerificationError&&error.category==='unavailable'&&
+     immature.size===walletPeers(p).length&&new Set(immature.values()).size===1)
+   throw Error('Immature coinbase input');
   if(changedInput&&error instanceof ProviderVerificationError&&!p.unresolvedChainPeers?.size)
    Object.assign(error,{details:{code:'selected-inputs-changed'}});
   throw error;

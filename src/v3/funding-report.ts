@@ -1,3 +1,4 @@
+import {cashonizeReservedInput} from '../funding-eligibility.js';
 import type {WalletCoin,WalletKey} from '../transactions-core.js';
 import {walletAddress} from '../transactions-core.js';
 import {binToHex,hexToBin} from '@bitauth/libauth';
@@ -15,7 +16,11 @@ export interface FundingReport {
  * 'failed', 'aborted', unknown outcomes, substring matches or missing status.
  */
 export function legacyExplicitRefusal(op:Operation){
- return op.signing===undefined&&op.stage==='review'&&!op.raw&&!op.txid&&!op.fundingRaw&&!op.childRaw&&!op.funding&&op.plan?.request.broadcast===false&&op.error==='Wallet authorization interrupted or refused: Error: User rejected the transaction';
+ if(op.stage!=='review'||op.raw||op.txid||op.fundingRaw||op.childRaw||op.funding||op.acceptedAt||
+    op.observation||op.plan?.request.broadcast!==false)return false;
+ const prefix='Wallet authorization interrupted or refused: Error: ';
+ return op.signing===undefined&&op.error===prefix+'User rejected the transaction'||
+  (op.signing===undefined||op.signing==='requested')&&op.error===prefix+cashonizeReservedInput;
 }
 export function reservesFunding(op:Operation){
  // Signed outpoints normally disappear from listunspent. If they reappear after

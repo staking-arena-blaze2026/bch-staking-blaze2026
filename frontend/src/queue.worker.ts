@@ -131,9 +131,9 @@ scope.onmessage=event=>{
   else if(operation==='authorize')result=await wallet.authorize(intent.id);
   else if(operation==='retain')result=await wallet.retain(intent.id,intent.raw);
   else if(operation==='beginSigning')result=await wallet.beginSigning(intent.id);
-  else if(operation==='signingFailed')result=await wallet.signingFailed(intent.id,intent.rejected===true,intent.notRequested===true);
+  else if(operation==='signingFailed')result=await wallet.signingFailed(intent.id,intent.rejected===true,intent.notRequested===true,intent.protectedInput===true,intent.attempt);
   else if(operation==='submit')result=await wallet.broadcast(intent.id);
-  else if(operation==='resume')result=await wallet.resume(intent.id,keys,intent.retry===true);
+  else if(operation==='resume')result=await wallet.resume(intent.id,keys,intent.retry===true,intent.discoveryId);
   else if(operation==='discard')result=await wallet.discard(intent.id);
   else throw Error('Unsupported queue operation');
  }

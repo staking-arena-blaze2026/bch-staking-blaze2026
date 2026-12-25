@@ -795,6 +795,24 @@ it('finds depleted vaults on later public index pages',async()=>{
  expect(screen.getByRole('button',{name:'Next'})).toBeDisabled();
 });
 
+it('offers alternative inputs for a protected offer without automatically requesting a signature',async()=>{
+ await open();
+ const intent={kind:'insert',config,terms:{stake:3000n,duration:512,reward:2000n}};
+ const op={id:'protected',intent,owner:{publicKey:owner},step:'action',stage:'review',signing:'rejected',protectedInputs:['coin:0']};
+ const previous={fee:'300',walletDebit:'3300'};
+ const message='Your wallet has protected one of the selected inputs. Please try using different funds.';
+ vi.mocked(queueCall).mockImplementation(async i=>i.operation==='list'?[op]:i.operation==='owned'?[]:snapshot);
+ vi.mocked(wallet.queue!).mockRejectedValueOnce(Object.assign(Error(message),{details:{code:'protected-input',operationId:op.id,previous}}));
+ fireEvent.click(screen.getByRole('button',{name:'Make an Offer'}));
+ const alternative=await screen.findByRole('button',{name:'Try alternative inputs'});
+ await waitFor(()=>expect(alternative).toBeEnabled());
+ expect(screen.getByText(message)).toBeVisible();
+ expect(wallet.queue).toHaveBeenCalledOnce();
+ expect(screen.queryByRole('button',{name:'Resume Offer Submission'})).toBeNull();
+ fireEvent.click(alternative);
+ await waitFor(()=>expect(wallet.queue).toHaveBeenLastCalledWith({operation:'resume',intent,id:op.id,alternative:previous},expect.any(Function)));
+});
+
 it('submits raw stake and reward immediately with a pending registry lookup',async()=>{
  const category='9c'.repeat(32);
  const tokenConfig={...config,parameters:{...config.parameters,stakingCategory:category,rewardCategory:category}};

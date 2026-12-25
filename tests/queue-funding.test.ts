@@ -212,3 +212,25 @@ test('inactive reviews and refusals release funds, while unknown signing protect
  assert.ok(checked?.reservationEvidence);
  await assert.rejects(wallet.reconcileOutstanding(op.id,owner.publicKey,false,true),/eligible/);
 });
+
+test('cold authorization detects a BCH-only BCMR publication without extra reads and replans before signing',async()=>{
+ const {chain,wallet,fund,idsRead}=creationFixture();
+ const safe=fund(40000n,0);
+ const identity=decodeRawTransaction(binToHex(encodeTransaction({
+  version:2,locktime:0,
+  inputs:[{outpointTransactionHash:hexToBin('33'.repeat(32)),outpointIndex:1,sequenceNumber:0xffffffff,unlockingBytecode:new Uint8Array()}],
+  outputs:[{lockingBytecode:ownerScript(signer.publicKey),valueSatoshis:90000n},
+   {lockingBytecode:hexToBin('6a0442434d5220'+'55'.repeat(32)),valueSatoshis:0n}],
+ })));
+ chain.transactions.set(identity.txid,identity);chain.mine([identity.txid]);
+ const op=await wallet.prepare({kind:'create',parameters},[owner]);
+ assert.equal(idsRead.size,0);
+ assert.equal(op.sources[0]?.txid,identity.txid);
+ await assert.rejects(wallet.authorize(op.id),/identity output/);
+ await assert.rejects(wallet.beginSigning(op.id),/Fresh/);
+ assert.deepEqual([...idsRead],[identity.txid]);
+ const revised=await wallet.resume(op.id,[owner]);
+ assert.equal(revised.quote?.approvals,1);
+ assert.equal(revised.sources[0]?.txid,safe);
+ await wallet.authorize(revised.id);
+});

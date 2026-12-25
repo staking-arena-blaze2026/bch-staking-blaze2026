@@ -113,9 +113,18 @@ test('automatic preparation: both public configurations, minimal approvals, reco
     const change=utxo(await p.transaction(op.txid!),0);
     assert.equal(change.token,undefined);
     assert.equal(change.lockingBytecode,binToHex(ownerScript(signer.publicKey)));
+    // The BCH change is also the token genesis identity. A cold wallet
+    // must not spend it, even when it is the only token-free output zero.
+    const cold=new Local(await rpc('getblockcount'));cold.network=network;
+    const coldRequest=cold.request;
+    cold.request=async(method,...args)=>method==='blockchain.relayfee'?0.00001:coldRequest(method,...args);
+    await cold.refresh();
+    await assert.rejects(new QueueWallet(cold,store).prepare({kind:'create',parameters},keys),/Receive unprotected BCH/);
+    const safe=await fund(true);
     const second=await wallet.prepare({kind:'create',parameters},keys);
     assert.equal(second.quote!.approvals,1);
-    assert.equal(second.config!.identity.vault,op.txid);
+    assert.equal(second.config!.identity.vault,safe.txid);
+    assert.ok(second.sources.every(u=>u.txid!==change.txid));
     assert.equal(second.sources[0]!.vout,0);
     const auth=await wallet.authorize(second.id);
     await wallet.beginSigning(second.id);
