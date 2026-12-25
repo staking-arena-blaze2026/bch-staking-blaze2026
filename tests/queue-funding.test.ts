@@ -190,3 +190,25 @@ test('a fee change after quoting requires new creation costs before signing',asy
  assert.ok(BigInt(changed.quote!.totalFee)>BigInt(op.quote!.totalFee));
  assert.equal(changed.approved,false);
 });
+
+test('inactive reviews and refusals release funds, while unknown signing protects only the actual inputs',async()=>{
+ const {wallet,fund,journal}=creationFixture(),intent={kind:'create' as const,parameters};
+ fund(50000n,0);
+ const op=await wallet.prepare(intent,[owner]);
+ wallet.invalidateReviews();
+ const preview=()=>wallet.prepare(intent,[owner],undefined,undefined,undefined,'preview');
+ await preview();
+ journal.set(op.id,{...op,signing:'rejected'});
+ await preview();
+ journal.set(op.id,{...op,signing:'requested'});
+ await assert.rejects(preview(),/Insufficient/);
+ const extra=fund(60000n,0);
+
+ const other=await preview();
+ assert.ok(other.sources.some(u=>u.txid===extra));
+ journal.set(op.id,{...op,signing:'uncertain',reservations:other.sources,signedEvidence:'unverified'});
+ await preview();
+ const checked=await wallet.reconcileOutstanding(op.id,owner.publicKey);
+ assert.ok(checked?.reservationEvidence);
+ await assert.rejects(wallet.reconcileOutstanding(op.id,owner.publicKey,false,true),/eligible/);
+});

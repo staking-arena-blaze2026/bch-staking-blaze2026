@@ -1,4 +1,4 @@
-import {legacyAnchors,needsQueueRecovery} from './reservation-policy.js';
+import {canReleaseReservation,legacyAnchors,needsQueueRecovery,unknownSigning,unsignedReview} from './reservation-policy.js';
 import {boundedMap} from '../bounded-map.js';
 import {timed} from '../operation-timing.js';
 import {BchFundingError,TokenFundingError,errorMessage} from './funding.js';
@@ -25,6 +25,7 @@ export interface Operation {
  queueCoin?:SpendableUtxo;seed?:SpendableUtxo;
  history?:{step:string;raw:string;txid:string}[];
  recovery?:{operationId:string;transactionId:string;seal:string};recoveryResolved?:boolean;supersededBy?:string;
+ reservationReleased?:boolean;
  reservationEvidence?:{kind:'verified-unspent-inputs';tip:string;inputCount:number;bch:string};
  network?:'mainnet'|'chipnet'|'regtest';reservationResolution?:'confirmed'|'conflict'|'unresolved';
  preparationReleased?:boolean;
@@ -37,6 +38,9 @@ export interface Store {list():Promise<Operation[]>;save(op:Operation):Promise<v
 export interface FundingEvidence {reported:string;available:string;reserved:string;restricted:string;eligibleGenesis:number;addresses:number;reservations:{id:string;step:string;txid?:string;satoshis:string;reason:string;reappeared?:boolean}[]}
 const reservationInputs=(op:Operation)=>[...op.sources,...(op.reservations??[]),...legacyAnchors(op)];
 const outpoint=(u:SpendableUtxo)=>u.txid+':'+u.vout;
+function spendsSource(tx:{vin:{txid:string;vout:number}[]},sources:SpendableUtxo[]){
+ return tx.vin.some(i=>sources.some(u=>i.txid===u.txid&&i.vout===u.vout));
+}
 function matchesSignedSources(tx:Transaction,sources:SpendableUtxo[]){
  const points=new Set(sources.map(outpoint));
  return points.size>0&&points.size===sources.length&&tx.inputs.length===points.size&&
@@ -121,7 +125,9 @@ export class QueueWallet {
    if(op.network&&op.network!==this.network()||op.id===id||op.id===ignoreReservation||id.startsWith(op.id+':next')||op.stage==='discarded')return [];
    const restored=reappeared(op);
    const settled=op.stage==='confirmed'&&op.step==='wallet-recovery'||op.stage==='conflict'&&op.reservationResolution==='conflict';
-   const inputs=restored||!settled&&needsQueueRecovery(op)?reservationInputs(op):legacyAnchors(op);
+   const active=op.signing==='unsigned'&&this.reviewed.has(op.id);
+   const inputs=unknownSigning(op)&&needsQueueRecovery(op)?[...op.sources,...legacyAnchors(op)]:
+    restored||active||!settled&&needsQueueRecovery(op)?reservationInputs(op):legacyAnchors(op);
    const points=new Set(inputs.map(outpoint).filter(point=>live.has(point)));
    return points.size?[{op,points,reappeared:restored&&!needsQueueRecovery(op)}]:[];
   });
@@ -187,7 +193,7 @@ export class QueueWallet {
  private async prepareRecovery(targetId:string,keys:WalletKey[],previous?:Operation):Promise<Operation>{
   const owner=keys.find(k=>k.path==='receive'&&k.index===0);if(!owner)throw Error('Connect the original wallet to resolve this request');
   const target=await this.recoveryTarget(targetId,owner);
-  const existing=(await this.store.list()).find(o=>o.recovery?.operationId===targetId&&!['discarded','conflict'].includes(o.stage));
+  const existing=(await this.store.list()).find(o=>o.recovery?.operationId===targetId&&!o.reservationReleased&&!['discarded','conflict'].includes(o.stage));
   if(existing?.raw)return this.reconcileRecovery(existing.id);
   if(existing&&!['unsigned','rejected'].includes(existing.signing))throw Error('A resolution approval is already unresolved. Inspect that recovery before starting another');
   const id=previous?.id??existing?.id??crypto.randomUUID();
@@ -225,11 +231,13 @@ export class QueueWallet {
   await this.store.save(target.op);op.recoveryResolved=true;op.reservationResolution='confirmed';op.error=undefined;
  }
  async reconcileRecovery(id:string){const op=await this.get(id);if(op.step!=='wallet-recovery'||!op.raw)throw Error('No signed resolution to inspect');return this.reconcileReservation(op);}
- async reconcileOutstanding(id:string,owner:string,inspect=false){
+ async reconcileOutstanding(id:string,owner:string,inspect=false,release=false){
   const op=(await this.store.list()).find(o=>o.id===id);
-  if(!op?.raw||op.owner?.publicKey!==owner||op.network&&op.network!==this.network()||
+  if(!op||op.owner?.publicKey!==owner||op.network&&op.network!==this.network()||
    op.stage==='discarded'||!inspect&&!needsQueueRecovery(op))return;
-  return this.reconcileReservation(op,!inspect,true);
+  if(release&&!canReleaseReservation(op))throw Error('This request is no longer eligible for release.');
+  if(unknownSigning(op)&&!op.reservationReleased)return this.reconcileUnknown(op,release);
+  if(op.raw)return this.reconcileReservation(op,!inspect,true);
  }
  async prepare(intent:Intent,keys:WalletKey[],previous?:Operation,continuation?:{id:string;parent:string;completed:number;spentFees:string;funding?:Operation},discoveryId?:string,creationReview?:'preview'|Operation):Promise<Operation>{
   if(creationReview&&(intent.kind!=='create'||previous||continuation))throw Error('An offline quote can only prepare a new vault');
@@ -418,25 +426,41 @@ export class QueueWallet {
   if(!fresh()){op.signing='rejected';op.verifiedAt=undefined;await this.store.save(op);throw Error('Fresh queue authorization required');}
   return op;
  }
- async signingFailed(id:string,rejected:boolean,notRequested=false){const op=await this.get(id);if(!op.raw&&!op.signedEvidence){op.signing=rejected?'rejected':'uncertain';op.error=notRequested?'Authorization cancelled before wallet prompt':rejected?'Wallet explicitly refused signing':'Signing status unknown; funding remains reserved';await this.store.save(op);}return op;}
- async retain(id:string,raw:string){
+ async signingFailed(id:string,rejected:boolean,notRequested=false){
   const op=await this.get(id);
-  if((op.raw&&op.raw!==raw)||(op.signedEvidence&&op.signedEvidence!==raw))throw Error('Signed recovery requires identical bytes');
-  if(op.raw===raw&&op.signing==='signed')return op;
-  // Preserve the wallet response even if it fails validation. A late response
-  // after disconnect cannot be discarded or replaced with another signature.
-  op.signedEvidence=raw;op.signing='uncertain';if(!op.raw)op.stage='review';await this.store.save(op);
-  try{
-   const result=validateWalletSigned(op.plan,raw,{height:0xffffffff,mtp:0xffffffff},(raw,_sources,_clock,fee)=>{
+  if(!unknownSigning(op)||op.signedEvidence||op.txid||op.submissionObserved)return op;
+  this.reviewed.delete(id);
+  op.signing=rejected||notRequested?'rejected':'uncertain';
+  op.error=notRequested?'Authorization cancelled before wallet prompt':rejected?'Wallet explicitly refused signing':'Signing status unknown; funding remains reserved';
+  await this.store.save(op);return op;
+ }
+ private validateSigned(op:Operation,raw:string){
+  return validateWalletSigned(op.plan,raw,{height:0xffffffff,mtp:0xffffffff},(raw,_sources,_clock,fee)=>{
     const tx=q.verify({raw,sources:op.sources}),txid=hashTransaction(hexToBin(raw)),minimum=BigInt(raw.length/2)*op.rate;
     const shared=op.intent.kind==='create'&&op.config&&op.config.identity.queue===undefined;
     if(fee===undefined||fee<minimum||fee!==minimum&&(!shared||!tx.outputs[0]?.token||fee>minimum+q.maxCreationFeeSurplus(op.rate)))throw Error('Signed fee differs from network policy');
     if(shared)authenticateGenesis(new QueueIndexer(this.provider,op.config!).context(),{genesis:txid,creator:op.owner.publicKey},raw,op.sources);
     return {txid,fee,transaction:tx};
    });
+ }
+ async retain(id:string,raw:string){
+  const op=await this.get(id);
+  if((op.raw&&op.raw!==raw)||(op.signedEvidence&&op.signedEvidence!==raw))throw Error('Signed recovery requires identical bytes');
+  if(op.raw===raw&&op.signing==='signed')return op;
+  // Preserve the wallet response even if it fails validation. A late response
+  // after disconnect cannot be discarded or replaced with another signature.
+  const late=op.reservationReleased;
+  op.reservationReleased=undefined;op.reservationEvidence=undefined;
+  op.signedEvidence=raw;op.signing='uncertain';if(!op.raw)op.stage='review';await this.store.save(op);
+  try{
+   const result=this.validateSigned(op,raw);
    const alreadySubmitted=op.raw===raw&&['pending','confirmed','conflict'].includes(op.stage);
    op.raw=raw;op.txid=result.txid;op.signing='signed';
    if(!alreadySubmitted){op.stage='signed';op.error=undefined;op.submissionRecovery=undefined;}
+   if(late){
+    op.submissionRecovery='inspect';
+    op.error='A wallet signature arrived after release. Inspect the saved transaction before submitting.';
+   }
    if(op.intent.kind==='create'&&op.step==='action'&&op.config)op.config.anchor.genesis=result.txid;
    this.reservePreparationOutputs(op);await this.store.save(op);this.reviewed.delete(id);return op;
   }catch(e){op.error='Returned signed bytes retained; validation failed: '+String(e);await this.store.save(op);this.reviewed.delete(id);throw e;}
@@ -479,7 +503,7 @@ export class QueueWallet {
  }
  async broadcast(id:string){const op=await this.get(id);if(!op.raw||!op.txid)throw Error('Sign the reviewed operation first');
   if(['pending','confirmed'].includes(op.stage))return op;
-  if(op.stage!=='signed'||op.submissionObserved)throw Error('Inspect the saved transaction status before submitting');
+  if(op.stage!=='signed'||op.submissionObserved||op.submissionRecovery==='inspect')throw Error('Inspect the saved transaction status before submitting');
   try{
    if(op.recovery)await this.checkRecoveryTarget(op);
    const raw=op.raw;
@@ -548,17 +572,66 @@ export class QueueWallet {
   if(op.step==='wallet-recovery'&&!op.recoveryResolved)op.error=op.stage==='conflict'?'The old transaction spent the inputs first. Inspect the old request; this resolution did not release its funds.':op.stage==='pending'?undefined:'Resolution is not confirmed. Its signed bytes and reserved inputs are retained; inspect its status before retrying.';
   await this.store.save(op);return op;
  }
- private async knownConflict(op:Operation){
+ // A lost response has no transaction ID. Prove availability of every planned
+ // input, or identify its spender by outpoint and validate against the full plan.
+ private async reconcileUnknown(op:Operation,release:boolean){
+  if(!op.sources.length||!matchesSignedSources(op.plan.request.transaction as Transaction,op.sources))return;
+  op.reservationEvidence=undefined;
+  // Electrum history also includes mempool entries. Refuse even a transient
+  // disagreement where a peer still lists an input alongside its spender.
+  const inputs=await verifyCoinsAcrossPeers(this.provider,op.sources,true,undefined,{verifyOrigin:async p=>{
+   for(const script of new Set(op.sources.map(u=>u.lockingBytecode!))){
+    for(const row of await p.history(script)){
+     if(row.height>0)continue;
+     const tx=await p.transaction(row.tx_hash);
+     if(spendsSource(tx,op.sources))throw Error('Known double-spend in mempool');
+    }
+   }
+  }}).catch(()=>undefined);
+  if(inputs){
+   op.reservationEvidence={kind:'verified-unspent-inputs',tip:inputs.hash,inputCount:op.sources.length,
+    bch:op.sources.reduce((n,u)=>n+u.satoshis,0n).toString()};
+   if(release&&canReleaseReservation(op)){
+    op.reservationReleased=true;
+    op.error=undefined;
+   }
+  }else{
+   const spend=await this.inputSpend(op,true).catch(()=>undefined);
+   if(spend){
+    let matches=false;
+    try{matches=this.validateSigned(op,spend.raw).txid===spend.id;}catch{/* A different spend cannot complete this plan. */}
+    if(matches&&(!op.txid||op.txid===spend.id)){
+     op.raw=spend.raw;op.txid=spend.id;op.signing='signed';op.submissionObserved=true;
+     op.stage=spend.confirmed?'confirmed':'pending';op.error=undefined;op.submissionRecovery=undefined;
+     op.reservationResolution=spend.confirmed?'confirmed':'unresolved';
+     if(op.step==='action'&&op.intent.kind==='create'&&op.config)op.config.anchor.genesis=spend.id;
+     this.reservePreparationOutputs(op);
+     await this.store.save(op);
+     return spend.confirmed&&op.step!=='action'?this.reconcileReservation(op,true,true):op;
+    }
+    if(spend.confirmed&&!matches){
+     op.stage='conflict';op.reservationResolution='conflict';
+     op.error='Confirmed competing spend '+spend.id+' invalidated this request.';
+    }
+   }
+  }
+  await this.store.save(op);
+  return op;
+ }
+ private async knownConflict(op:Operation){return (await this.inputSpend(op,false))?.id;}
+ private async inputSpend(op:Operation,includePending:boolean){
   return verifiedProviders(this.provider,walletPeers(this.provider),async(_peer,p)=>{
    const tip=await p.tip(),mtp=await p.medianTime(tip.height,tip.hash),ticks=await tickContext(p,tip),ancestry=ancestryVerifier(p,{height:tip.height,mtp,...ticks});
-   const conflicts=new Set<string>();
+   const spends=new Map<string,{id:string;raw:string;confirmed:boolean}>();
    for(const script of new Set(op.sources.map(u=>u.lockingBytecode!)))for(const h of await p.history(script)){
-    if(h.tx_hash===op.txid||h.height<=0)continue;
-    const tx=await p.transaction(h.tx_hash);if(!tx.vin.some((i:any)=>op.sources.some(u=>i.txid===u.txid&&i.vout===u.vout)))continue;
-    await ancestry(h.tx_hash,h);conflicts.add(h.tx_hash);
+    if((!includePending&&(h.tx_hash===op.txid||h.height<=0))||spends.has(h.tx_hash))continue;
+    const tx=await p.transaction(h.tx_hash);if(!spendsSource(tx,op.sources))continue;
+    const verified=await ancestry(h.tx_hash,h);
+    spends.set(h.tx_hash,{id:h.tx_hash,raw:verified.hex,confirmed:verified.confirmations>0});
    }
    if((await p.tip()).hash!==tip.hash)throw Error('Tip changed during conflict verification');
-   const value=[...conflicts].sort()[0];return {value,tip,identity:json({tip:tip.hash,conflicts:[...conflicts].sort()})};
+   const ordered=[...spends.values()].sort((a,b)=>Number(b.confirmed)-Number(a.confirmed)||a.id.localeCompare(b.id));
+   return {value:ordered[0],tip,identity:json({tip:tip.hash,spends:ordered})};
   },{parallel:true});
  }
  /** Check a retained payment without opening a wallet or authorizing any spend. */
@@ -636,6 +709,6 @@ export class QueueWallet {
    await this.store.save(op);return op;
   }
  }
- async discard(id:string){const op=await this.get(id);if(op.stage!=='review'||op.raw||op.txid||op.signedEvidence||!['unsigned','rejected'].includes(op.signing))throw Error('Signed or uncertain operations remain recoverable');op.stage='discarded';await this.store.save(op);this.reviewed.delete(id);return op;}
+ async discard(id:string){const op=await this.get(id);if(!unsignedReview(op))throw Error('Signed or uncertain operations remain recoverable');op.stage='discarded';await this.store.save(op);this.reviewed.delete(id);return op;}
 }
-export {BrowserQueueStore} from './browser-store';
+export {BrowserQueueStore} from './browser-store.js';

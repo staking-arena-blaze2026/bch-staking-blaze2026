@@ -810,3 +810,30 @@ it('submits raw stake and reward immediately with a pending registry lookup',asy
  fireEvent.click(screen.getByRole('button',{name:'Make an Offer'}));
  await waitFor(()=>expect(wallet.queue).toHaveBeenCalledWith({operation:'prepare',intent:{kind:'insert',config:tokenConfig,terms:{stake:3245n,reward:42n,duration:512}}},expect.any(Function)));
 });
+
+it('offers explicit release inline for verified unknown signing and refreshes the error without a wallet approval',async()=>{
+ const saved={id:'lost',intent:{kind:'claim',config},owner:{publicKey:owner},step:'action',stage:'review',signing:'requested'};
+ let record:Record<string,unknown>=saved;
+ vi.mocked(queueCall).mockImplementation(async request=>{
+  if(request.operation==='list')return [record];
+  if(request.operation==='reconcileOutstanding'){
+   record={...saved,reservationEvidence:{kind:'verified-unspent-inputs'},reservationReleased:request.release};
+   return record;
+  }
+  return request.operation==='reportedQueue'?snapshot:[];
+ });
+ const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+ await open();
+ vi.mocked(wallet.queue!).mockRejectedValueOnce(Object.assign(Error('Wallet signing interrupted'),{details:{operationId:saved.id}}));
+ fireEvent.click(screen.getByRole('button',{name:'Claim reward'}));
+ const alert=await screen.findByRole('alert');
+ const release=await within(alert).findByRole('button',{name:'Release reserved funds'});
+ fireEvent.click(release);
+ expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/outstanding wallet signature/i));
+ expect(record.reservationReleased).toBeUndefined();
+ expect(screen.getByRole('button',{name:'Make an Offer'})).toBeEnabled();
+ fireEvent.click(release);
+ await waitFor(()=>expect(alert).not.toBeInTheDocument());
+ expect(record.reservationReleased).toBe(true);
+ expect(wallet.queue).toHaveBeenCalledTimes(1);
+});

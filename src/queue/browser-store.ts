@@ -1,4 +1,4 @@
-import type {Operation,Store} from './wallet';
+import type {Operation,Store} from './wallet.js';
 
 export class BrowserQueueStore implements Store {
  private db?:Promise<IDBDatabase>;
@@ -18,6 +18,6 @@ export async function preserveSignature(network:string,id:string,raw:string){
   if(!op||op.network&&op.network!==network)throw Error('Missing signing request');
   if(op.raw===raw||op.signedEvidence===raw)return;
   if(op.raw||op.signedEvidence||op.txid||!['requested','uncertain'].includes(op.signing))throw Error('Signing request changed');
-  await store.save({...op,signedEvidence:raw,signing:'uncertain',error:'Wallet response saved for inspection. Verification did not finish.'});
+  await store.save({...op,reservationReleased:undefined,reservationEvidence:undefined,signedEvidence:raw,signing:'uncertain',error:'Wallet response saved for inspection. Verification did not finish.'});
  });
 }

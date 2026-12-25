@@ -56,6 +56,11 @@ test('queue wallet: public-key plans, explicit signing, durable recovery and own
  const fundingRaw=await rpc('createrawtransaction',[[],{[address]:0.03}]),fundingTx=await rpc('fundrawtransaction',[fundingRaw,{changePosition:1}]),fundingSigned=await rpc('signrawtransactionwithwallet',[fundingTx.hex]),fundingId=await rpc<string>('sendrawtransaction',[fundingSigned.hex]);await p.refresh();
  const snap=await index.sync(),competitor=q.insert(index.context(),snap.vault,snap.root,{stake:6000n,duration:512,reward:2000n},key,[{input:(await import('../src/arena-core.js')).utxo(await p.transactionStatus(fundingId),0),unlocker:key.unlockP2PKH()}]);
  await rpc('sendrawtransaction',[competitor.raw]);await rpc('generatetoaddress',[1,miner]);await p.refresh();
+ // A lost response has neither bytes nor an ID. A confirmed competing
+ // spend resolves the conflict without requiring the original signature.
+ const lost={...stale,id:'lost',signing:'requested' as const};
+ saved.set(lost.id,lost);
+ assert.equal((await wallet.reconcileOutstanding(lost.id,keys[0]!.publicKey))?.stage,'conflict');
  const conflicted=await wallet.inspectSubmission(stale.id);assert.equal(conflicted.stage,'conflict');assert.equal(conflicted.submissionRecovery,'inspect');assert.equal(conflicted.raw,staleRaw);
  // Remove the competing offer to restore the fixture's empty queue.
  await approve(await prepare({kind:'cancel',config,offerId:competitor.offer.id},keys));
@@ -66,11 +71,28 @@ test('queue wallet: public-key plans, explicit signing, durable recovery and own
  await assert.rejects(()=>wallet.authorize(first.id),/Uncertain/);
  await assert.rejects(()=>wallet.discard(first.id),/uncertain/);
  await assert.rejects(()=>wallet.resume(first.id,keys),/Signing status unknown/);
+ const ownerKey=keys[0]!.publicKey;
+ const uncertain=await wallet.reconcileOutstanding(first.id,ownerKey);
+ assert.equal(uncertain?.reservationEvidence?.inputCount,first.sources.length);
+ assert.ok(!uncertain?.reservationReleased);
+ assert.equal(await wallet.reconcileOutstanding(first.id,'another owner',false,true),undefined);
+ const released=await wallet.reconcileOutstanding(first.id,ownerKey,false,true);
+ assert.equal(released?.reservationReleased,true);
+ assert.equal(released?.signing,'uncertain');
  approvals++;const firstRaw=sign(authorized.plan);await wallet.retain(first.id,firstRaw);costs.push({kind:'insert',step:'action',bytes:firstRaw.length/2,fee:authorized.plan.fee!});
+ assert.ok(!(await wallet.get(first.id)).reservationReleased,'late signature restores protection');
+ await assert.rejects(wallet.reconcileOutstanding(first.id,ownerKey,false,true),/eligible/);
+ await assert.rejects(wallet.broadcast(first.id),/Inspect/);
  assert.equal((await wallet.inspectSubmission(first.id)).submissionRecovery,'rebroadcast');
  p.lose=true;
  await assert.rejects(()=>wallet.resume(first.id,keys,true),/Lost broadcast/);
  const sent=p.broadcasts;
+ saved.set('missing-response',{...uncertain!,id:'missing-response'});
+ const observed=await wallet.reconcileOutstanding('missing-response',ownerKey,false,true);
+ assert.equal(observed?.stage,'pending');
+ assert.equal(observed?.raw,firstRaw);
+ assert.ok(!observed?.reservationReleased);
+ saved.delete('missing-response');
  assert.equal((await wallet.get(first.id)).raw,firstRaw);
  p.unavailable.add(p.endpoints[1]!);
  const waiting=await wallet.resume(first.id,keys,true);
@@ -110,6 +132,10 @@ test('queue wallet: public-key plans, explicit signing, durable recovery and own
  await assert.rejects(wallet.authorize(early.id),/confirmed allocation|immature|maturity/i);
  await assert.rejects(wallet.beginSigning(early.id),/Fresh/);await wallet.discard(early.id);
  await rpc('generatetoaddress',[1,miner]);await rpc('setmocktime',[(await rpc('getblockchaininfo')).mediantime+1200]);await rpc('generatetoaddress',[12,miner]);p.headerCache.clear();await p.refresh();
+ saved.set('missed-confirmation',{...uncertain!,id:'missed-confirmation'});
+ const confirmed=await wallet.reconcileOutstanding('missed-confirmation',ownerKey);
+ assert.equal(confirmed?.stage,'confirmed');
+ assert.equal(confirmed?.raw,firstRaw);
  QueueIndexer.prototype.sync=async()=>{throw Error('Unexpected standing queue traversal');};
  const history=p.history.bind(p);
  p.history=async script=>{if(script===q.node(index.context()).lockingBytecode)throw Error('Unexpected queue history during withdrawal preparation');return history(script);};

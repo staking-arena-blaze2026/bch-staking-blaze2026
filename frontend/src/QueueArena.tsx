@@ -27,7 +27,7 @@ import {QueueCountCell} from './QueueCountCell';
 import {queueCount,rememberQueueCount,setQueueCountError} from './queueCounts';
 import {deriveWalletKey} from './walletDerivation';
 import {queueArchiveStore} from './queueArchiveStore';
-import {needsQueueRecovery} from '../../src/queue/reservation-policy';
+import {canReleaseReservation,needsQueueRecovery,unknownSigning,unsignedReview} from '../../src/queue/reservation-policy';
 type FundingDetails={code?:string;operation?:Intent['kind'];reserved?:string;reservations?:{id:string;step:string;reappeared?:boolean}[];tokenBalance?:{category:string;required:bigint;available:bigint};operationId?:string;verification?:string};
 type Snapshot=Awaited<ReturnType<QueueIndexer['reportedDisplay']>>;
 type Owned=Awaited<ReturnType<QueueIndexer['archive']>>['rows'];
@@ -228,7 +228,7 @@ export default function QueueArena(){
   ))&&op.intent.kind===submissionKind&&['action','wallet-preparation'].includes(op.step)&&
   (op.intent.kind!=='insert'||id(op.intent.config)===selectedId)).map(op=>[op.id,op]));
  const interruptedStep=activeInterruption?.id?journal.get(activeInterruption.id):undefined;
- const target=interruptedStep&&(needsQueueRecovery(interruptedStep)||interruptedStep.stage==='discarded'&&(interruptedStep.parent||
+ const target=interruptedStep&&(needsQueueRecovery(interruptedStep)||interruptedStep.parent&&unsignedReview(interruptedStep)||interruptedStep.stage==='discarded'&&(interruptedStep.parent||
   activeInterruption?.verification==='unavailable'||activeInterruption?.verification==='synchronizing'))?interruptedStep:undefined;
  const eligible=[...journal.values()].filter(op=>op.stage!=='discarded'&&
   (!activeInterruption?.intent||encode(op.intent)===encode(activeInterruption.intent)));
@@ -651,10 +651,10 @@ export default function QueueArena(){
   setActionError(short);setActionTechnical(short===full?'':full);setActionDetails(data.details);
  }
  const recoveryCandidates=useRef<Operation[]>([]);
- recoveryCandidates.current=recoveryOps.filter(o=>o.raw&&o.owner?.publicKey===owner&&(!o.network||o.network===activeNetwork));
- const hasRecoveryCandidates=recoveryCandidates.current.length>0;
+ recoveryCandidates.current=recoveryOps.filter(o=>(o.raw||unknownSigning(o))&&o.owner?.publicKey===owner&&(!o.network||o.network===activeNetwork));
+ const recoveryIds=JSON.stringify(recoveryCandidates.current.map(o=>o.id));
  useEffect(()=>{
-  if(!owner||!hasRecoveryCandidates)return;
+  if(!owner||!recoveryCandidates.current.length)return;
   const controller=new AbortController();
   let timer:ReturnType<typeof setTimeout>;
   const run=async()=>{
@@ -663,6 +663,7 @@ export default function QueueArena(){
     try{
      const updated=await queueCall({operation:'reconcileOutstanding',id:op.id,owner},[],controller.signal);
      if(!controller.signal.aborted&&updated?.id===op.id){
+      if(!needsQueueRecovery(updated)||updated.stage==='pending'&&!op.raw)requestRefresh(version=>version+1);
       if(updated.recoveryResolved)setMessage(old=>old.startsWith('Resolution ')?'Old request resolved. Retry your transaction.':old);
       await operations(controller.signal);
      }
@@ -671,10 +672,14 @@ export default function QueueArena(){
    if(!controller.signal.aborted)timer=setTimeout(()=>void run(),30000);
   };
   void run();return()=>{controller.abort();clearTimeout(timer);};
- },[owner,hasRecoveryCandidates,pairing?.live,pairing?.generation]);
+ },[owner,recoveryIds,pairing?.live,pairing?.generation]);
  useEffect(()=>{
   const reservations=actionDetails?.reservations;
-  if(reservations?.length&&reservations.every(r=>ops.some(o=>(!r.reappeared&&o.id===r.id&&!needsQueueRecovery(o))||(o.recoveryResolved&&o.recovery?.operationId===r.id)))){
+  const current=ops.find(o=>o.id===actionDetails?.operationId);
+  const resolved=current&&(current.reservationReleased||!needsQueueRecovery(current)&&['confirmed','conflict'].includes(current.stage)||
+   current.stage==='pending'&&!current.error);
+  if(resolved||
+   reservations?.length&&reservations.every(r=>ops.some(o=>(!r.reappeared&&o.id===r.id&&!needsQueueRecovery(o)&&!unsignedReview(o))||(o.recoveryResolved&&o.recovery?.operationId===r.id)))){
    setActionError('');setActionTechnical('');setActionDetails(undefined);
   }
  },[actionDetails,ops]);
@@ -758,7 +763,7 @@ export default function QueueArena(){
    setOps(old=>[completed,...old.filter(op=>op.id!==completed.id)]);
   }
   if(result.error&&!receipt){
-   showFailure(Error(result.error));
+   showFailure(Object.assign(Error(result.error),{details:{operationId:result.id}}));
    if(recoveringSubmission)setInterrupted({route,id:result.id,intent:interruptedIntent});
   }else{
    setActionError('');setActionTechnical('');setActionDetails(undefined);setInterrupted(undefined);
@@ -818,7 +823,7 @@ export default function QueueArena(){
  const unsignedRequests=(actionDetails?.reservations??[]).filter(r=>ops.some(o=>o.id===r.id&&['action','wallet-preparation','wallet-recovery'].includes(o.step)&&o.owner.publicKey===owner&&!o.raw&&!o.txid&&!o.signedEvidence&&['unsigned','rejected'].includes(o.signing)&&o.stage==='review'));
  const oldRequests=(actionDetails?.reservations??[]).filter(o=>['seed-funding','queue-funding'].includes(o.step));
  const otherReservations=(actionDetails?.reservations??[]).filter(r=>![...oldRequests,...unsignedRequests].some(o=>o.id===r.id));
- const recoveries=ops.filter(o=>o.intent.kind==='recover'&&o.owner.publicKey===owner&&o.stage!=='discarded');
+ const recoveries=ops.filter(o=>o.intent.kind==='recover'&&o.owner.publicKey===owner&&o.stage!=='discarded'&&!o.reservationReleased&&!unsignedReview(o));
  const recoveryPanel=recoveries.length>0&&<section className="panel"><h2>Old request resolution</h2>{recoveries.map(o=><article key={o.id}>
   {o.recoveryResolved?<><p>The old request is resolved. Its wallet funds are available again.</p>{creating&&<button type="button" disabled={busy||!canRequest||!creationPreview} onClick={()=>{setActionError('');setActionDetails(undefined);setActionTechnical('');create();}}>Continue Create Vault</button>}</>:o.stage==='confirmed'?<><p>The wallet self-send confirmed. Old covenant references still need inspection before they can be released; other available wallet funds can be used now.</p>{o.error&&<p>{o.error}</p>}</>:o.stage==='conflict'?<p>Another transaction spent the old inputs first. Inspect the old request before continuing.</p>:<><p>{o.raw?'Waiting for confirmation. Old reservations remain protected until the resolution confirms.':['uncertain','requested'].includes(o.signing)?'Wallet approval status is unknown. Inspect this resolution before trying again.':'Resolution is awaiting your review or wallet approval.'}</p><button type="button" disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id})}>Check resolution status</button>{o.raw&&o.stage==='signed'&&<button type="button" disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id,retry:true})}>Retry signed resolution</button>}</>}
   {o.txid&&<small>Resolution transaction: {o.txid}</small>}
@@ -845,7 +850,7 @@ export default function QueueArena(){
  async function checkReservation(operationId:string){
   if(working.current)return;
   const saved=ops.find(o=>o.id===operationId);
-  if(!saved?.raw||saved.owner?.publicKey!==owner){inspectTransaction(operationId);return;}
+  if(!saved||!saved.raw&&!unknownSigning(saved)||saved.owner?.publicKey!==owner){inspectTransaction(operationId);return;}
   setBusy(true);working.current=true;
   try{
    const checked:Operation|undefined=await queueCall({operation:'reconcileOutstanding',id:operationId,owner,inspect:true});
@@ -862,6 +867,22 @@ export default function QueueArena(){
   }catch(error){setActionTechnical(errorMessage(error));requestAnimationFrame(()=>{if(errorDetails.current)errorDetails.current.open=true;});}
   finally{setBusy(false);working.current=false;}
  }
+ async function releaseReservation(op:Operation){
+  if(working.current||!window.confirm('An outstanding wallet signature may still exist. The original transaction could still spend these funds. Release the reservation?'))return;
+  working.current=true;setBusy(true);
+  try{
+   const checked:Operation|undefined=await queueCall({operation:'reconcileOutstanding',id:op.id,owner,release:true});
+   await operations();
+   if(!checked||needsQueueRecovery(checked))throw Error('Release unavailable. Check the latest transaction status.');
+   setReview(undefined);if(activeInterruption?.id===op.id)setInterrupted(undefined);requestRefresh(version=>version+1);
+   setMessage(checked.reservationReleased?'Reservation released. The request remains saved.':'Transaction status updated.');
+  }catch(error){setMessage(errorMessage(error));}
+  finally{working.current=false;setBusy(false);}
+ }
+ function releaseButton(op:Operation){
+  if(!owner||op.owner?.publicKey!==owner||op.network&&op.network!==activeNetwork||!canReleaseReservation(op))return null;
+  return <button key={op.id} type="button" disabled={busy} onClick={()=>void releaseReservation(op)}>Release reserved funds</button>;
+ }
  const resumeAction=!publicRecovery&&(recoverySequence||retryPreflight||inspectOnly&&activeInterruption)?
   inspectOnly?<button type="button" onClick={()=>inspectTransaction()}>Inspect Transaction</button>:
   <button type="button" className="v3-primary" disabled={busy||!recoverySequence&&!canRequest} onClick={()=>{
@@ -870,19 +891,21 @@ export default function QueueArena(){
   }}>{submissionKind==='create'?'Resume Vault Creation':'Resume Offer Submission'}</button>:null;
  const showActionError=!!actionError&&messageRoute.current===route;
  const matchingRecovery=!!recoveryTarget&&!!draftIntent&&encode(recoveryTarget.intent)===encode(draftIntent);
- const continuingSubmission=(!!target||matchingRecovery)&&!publicRecovery&&(!inspectOnly||showActionError);
+ const continuingSubmission=matchingRecovery&&!publicRecovery&&!inspectOnly;
+ const inlineRelease=ops.filter(o=>o.id===actionDetails?.operationId||o.id===blockedStep?.id&&(!showActionError||!!activeInterruption)||
+  actionDetails?.reservations?.some(r=>r.id===o.id)).map(releaseButton);
  const actionFeedback=<>
   {!canRequest&&<p role="alert">Connect a compatible Cashonize wallet to continue.</p>}
   {busy&&<p>Transaction action in progress.</p>}
   {showActionError?<div role="alert" className="transaction-error">
-   <p>{actionError}</p>
+   <p>{actionError}</p>{inlineRelease}
    {inspectOnly&&inspectionReason&&inspectionReason!==actionError&&<p>{inspectionReason}</p>}
    <div className="transaction-error-actions">{resumeAction}<button type="button" onClick={()=>{setActionError('');setActionTechnical('');setActionDetails(undefined);}}>Dismiss Transaction Error</button></div>
    {oldRequests.map(o=><button key={o.id} type="button" disabled={busy||!canRequest} onClick={()=>void prepare({kind:'recover',operationId:o.id})}>Resolve old request</button>)}
    {unsignedRequests.map(o=><button key={o.id} type="button" disabled={busy} onClick={()=>void cancelUnsigned(o.id)}>Cancel unsigned request</button>)}
    {otherReservations.map(o=><button key={o.id} type="button" disabled={busy} onClick={()=>void checkReservation(o.id)}>Check reserved transaction</button>)}
    {(actionTechnical||inspectOnly)&&<details ref={errorDetails}><summary>Technical details</summary><p>{actionTechnical||actionError}</p></details>}
-  </div>:resumeAction&&<div className="transaction-error-actions">{inspectOnly&&inspectionReason&&<p role="status">{inspectionReason}</p>}{resumeAction}</div>}
+  </div>:resumeAction&&<div className="transaction-error-actions">{inspectOnly&&inspectionReason&&<p role="status">{inspectionReason}</p>}{resumeAction}{inlineRelease}</div>}
  </>;
  const head=snapshot?.ordered[0],headStatus=snapshot?.mtp!==undefined&&head?rewardStatus(snapshot.config.parameters,snapshot.state,head.reward,snapshot.mtp-1):undefined;
  const ownerSection=<section className="panel queue-my-offers"><h2>{myOffers?'My Offers':'My offers in this Vault'}</h2>{!owner?<p>Connect your wallet to find your offers.</p>:<>
@@ -973,6 +996,6 @@ export default function QueueArena(){
   <a className="button" href={depleted?'#/v3/offers':depletedRoute}>{depleted?'Known vaults':'Depleted vaults'}</a>
  </div></section>}
  {!creating&&!myOffers&&!selectedId&&message&&messageRoute.current===route&&<p role="status">{message}</p>}
- {!!recoveryOps.length&&<details ref={recoveryDetails} className="advanced"><summary>Transaction recovery ({recoveryOps.length})</summary>{recoveryOps.map(o=><article key={o.id} id={'queue-operation-'+o.id} tabIndex={-1}><p>{o.intent.kind==='recover'?'Old request resolution':o.intent.kind==='create'&&['seed-funding','queue-funding'].includes(o.step)?'Old vault request':o.intent.kind} · {o.step} · {o.supersededBy&&o.reservationResolution==='conflict'?'resolved':o.stage}{o.signing==='uncertain'||o.signing==='requested'?' · Signing status unknown':''} · {o.txid}</p>{o.intent.kind==='create'&&o.intent.parameters&&<p>Reward reserve: {displayAsset(o.intent.parameters.rewardCategory,o.intent.parameters.cap*BigInt(o.intent.parameters.releases))}</p>}{o.intent.kind==='insert'&&o.intent.terms&&<p>Stake: {displayAsset(o.intent.config.parameters.stakingCategory,o.intent.terms.stake)} · Requested reward: {displayAsset(o.intent.config.parameters.rewardCategory,o.intent.terms.reward)}</p>}{o.error&&<details><summary>Inspection details</summary><p>{o.error}</p></details>}{o.raw&&['seed-funding','queue-funding'].includes(o.step)&&!o.supersededBy&&<button type="button" disabled={busy||!canRequest} onClick={()=>void prepare({kind:'recover',operationId:o.id})}>Resolve old request</button>}<button disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id})}>Inspect / resume</button>{o.raw&&o.stage==='signed'&&!needsInspection(o)&&['action','wallet-preparation','wallet-recovery'].includes(o.step)&&<button disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id,retry:true})}>Retry identical transaction</button>}{!o.raw&&!o.txid&&!o.signedEvidence&&o.stage==='review'&&['unsigned','rejected'].includes(o.signing)&&<button disabled={busy} onClick={()=>void queueCall({operation:'discard',id:o.id}).then(operations).catch(e=>setMessage(String(e)))}>Discard unsigned request</button>}</article>)}</details>}
+ {!!recoveryOps.length&&<details ref={recoveryDetails} className="advanced"><summary>Transaction recovery ({recoveryOps.length})</summary>{recoveryOps.map(o=><article key={o.id} id={'queue-operation-'+o.id} tabIndex={-1}><p>{o.intent.kind==='recover'?'Old request resolution':o.intent.kind==='create'&&['seed-funding','queue-funding'].includes(o.step)?'Old vault request':o.intent.kind} · {o.step} · {o.supersededBy&&o.reservationResolution==='conflict'?'resolved':o.stage}{o.signing==='uncertain'||o.signing==='requested'?' · Signing status unknown':''} · {o.txid}</p>{o.intent.kind==='create'&&o.intent.parameters&&<p>Reward reserve: {displayAsset(o.intent.parameters.rewardCategory,o.intent.parameters.cap*BigInt(o.intent.parameters.releases))}</p>}{o.intent.kind==='insert'&&o.intent.terms&&<p>Stake: {displayAsset(o.intent.config.parameters.stakingCategory,o.intent.terms.stake)} · Requested reward: {displayAsset(o.intent.config.parameters.rewardCategory,o.intent.terms.reward)}</p>}{releaseButton(o)}{o.error&&<details><summary>Inspection details</summary><p>{o.error}</p></details>}{o.raw&&['seed-funding','queue-funding'].includes(o.step)&&!o.supersededBy&&<button type="button" disabled={busy||!canRequest} onClick={()=>void prepare({kind:'recover',operationId:o.id})}>Resolve old request</button>}<button disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id})}>Inspect / resume</button>{o.raw&&o.stage==='signed'&&!needsInspection(o)&&['action','wallet-preparation','wallet-recovery'].includes(o.step)&&<button disabled={busy||!canRequest} onClick={()=>void act({operation:'resume',id:o.id,retry:true})}>Retry identical transaction</button>}{!o.raw&&!o.txid&&!o.signedEvidence&&o.stage==='review'&&['unsigned','rejected'].includes(o.signing)&&<button disabled={busy} onClick={()=>void queueCall({operation:'discard',id:o.id}).then(operations).catch(e=>setMessage(String(e)))}>Discard unsigned request</button>}</article>)}</details>}
  </div>;
 }

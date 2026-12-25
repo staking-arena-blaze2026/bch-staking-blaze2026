@@ -78,7 +78,7 @@ scope.onmessage=event=>{
   const saved=await store.list(),originals=new Map(saved.map(op=>[op.id,op]));
   const changes=new Map<string,(typeof saved)[number]>();
   const wallet=new QueueWallet(provider,{list:async()=>structuredClone(saved),save:async op=>{changes.set(op.id,op);}});
-  const checked=await wallet.reconcileOutstanding(intent.id,intent.owner,intent.inspect===true);
+  const checked=await wallet.reconcileOutstanding(intent.id,intent.owner,intent.inspect===true,intent.release===true);
   for(const [id,op] of changes)if(json(originals.get(id))===json(op))changes.delete(id);
   if(!changes.size)return intent.inspect===true?checked:undefined;
   return scope.navigator.locks.request('arena-'+options.network+'-queue',{ifAvailable:true},async lock=>{
