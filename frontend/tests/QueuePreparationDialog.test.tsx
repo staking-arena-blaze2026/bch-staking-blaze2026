@@ -6,6 +6,11 @@ for(const count of [2,3])it('explains '+count+' approvals with exact costs and e
  const respond=vi.fn(),quote={transactions:count,approvals:count,preparationFees:Array(count-1).fill('219'),creationFee:'504',totalFee:String(504+219*(count-1)),walletDebit:'42500',reserve:'40000',rewardCategory:'0'.repeat(64)};
  render(<QueuePreparationDialog request={{quote,respond}}/>);
  expect(screen.getByRole('heading',{name:count===2?'Additional wallet approval needed':'Additional wallet approvals needed'})).toBeVisible();
+ const steps=screen.getAllByRole('listitem');
+ expect(steps).toHaveLength(count);
+ expect(steps[0]).toHaveTextContent(`Transaction 1 of ${count} · Prepare vault funds (${count===3?'first ':''}self-send) · Estimated fee 219 sats`);
+ if(count===3)expect(steps[1]).toHaveTextContent('Transaction 2 of 3 · Prepare vault funds (second self-send)');
+ expect(steps[count-1]).toHaveTextContent(`Transaction ${count} of ${count} · Create vault and fund rewards · Estimated fee 504 sats`);
  expect(screen.getByText(count+' wallet approvals instead of 1')).toBeVisible();expect(screen.getByText((219*(count-1))+' satoshis')).toBeVisible();expect(screen.getByText(quote.totalFee+' satoshis')).toBeVisible();
  expect(screen.getByText(/self-send amount is not a fee/)).toBeVisible();expect(respond).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole('button',{name:'Continue with '+count+' approvals'}));expect(respond).toHaveBeenCalledWith(true);

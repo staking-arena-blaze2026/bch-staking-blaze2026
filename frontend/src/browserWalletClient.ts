@@ -1,3 +1,4 @@
+import {vaultTransactionLabel} from './vaultTransactionLabel';
 import {categoryAsset,tokenAsset,bchAsset} from './assetAmounts';
 import {loadWalletAmountReview,stakingReviewAmounts} from './walletAmountReview';
 import {activeNetwork,networkLeaving} from './activeNetwork';
@@ -216,7 +217,7 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
     const amounts=queueIntent?.kind==='insert'&&queueIntent.config&&queueIntent.terms?stakingReviewAmounts('offer',{
      stakingAsset:categoryAsset(queueIntent.config.parameters.stakingCategory),rewardAsset:categoryAsset(queueIntent.config.parameters.rewardCategory),
      cap:queueIntent.config.parameters.cap,periods:queueIntent.config.parameters.releases,
-    },queueIntent.terms):queueIntent?.kind==='create'&&queueIntent.parameters?stakingReviewAmounts('create',{
+    },queueIntent.terms):queueIntent?.kind==='create'&&result.step==='action'&&queueIntent.parameters?stakingReviewAmounts('create',{
      stakingAsset:categoryAsset(queueIntent.parameters.stakingCategory),rewardAsset:categoryAsset(queueIntent.parameters.rewardCategory),
      cap:queueIntent.parameters.cap,periods:queueIntent.parameters.releases,
     }):[];
@@ -242,14 +243,20 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
     }guard();
     if(authorized.owner.publicKey!==binToHex(getManager().getPubkey(0,0n)??new Uint8Array())||JSON.stringify(getManager().getSessionPaths())!==session)throw Error('Wallet changed before queue approval');
     if(authorized.plan.request.broadcast!==false||Date.now()-authorized.verifiedAt>10000)throw Error('Queue approval requires fresh verified inputs');
-    const review=describe(authorized.plan.request,`Cashonize · ${queueIntent?.kind??'transaction'} · miner fee ${authorized.plan.fee} sats`);
+    const vaultStep=action==='create'?vaultTransactionLabel(result.step,approval,total):undefined;
+    const purpose=vaultStep?.purpose??`Cashonize · ${queueIntent?.kind??'transaction'}`;
+    const title=`${purpose} · miner fee ${authorized.plan.fee} sats`;
+    const review=describe(authorized.plan.request,title);
+    // BCH-only self-sends have no amount lines. Include their purpose in the wallet too.
+    const description=review.label??(vaultStep?title:authorized.plan.label);
+    const walletRequest=vaultStep?{...review.request,userPrompt:vaultStep.prefix+description}:review.request;
     window.dispatchEvent(new CustomEvent('arena-queue-review',{detail:{...result,...authorized}}));
     const remaining=intent.recoverSubmission===true?(result.step==='wallet-preparation'?' · A wallet self-send is needed to prepare a funding output.':
      action==='create'?' · The final transaction creates the vault and funds its reward reserve.':
      action==='insert'?' · The transaction registers the offer and commits its stake.':''):'';
     const attempt=(await queueCall({operation:'beginSigning',id:result.id}))?.signingAttempt;
     try{
-     progress('Requesting Cashonize approval '+(++approval)+' of '+total+' · '+(review.label??authorized.plan.label)+remaining);
+     progress('Requesting Cashonize approval '+(++approval)+' of '+total+' · '+description+remaining);
      guard();
      if(Date.now()-authorized.verifiedAt<0||Date.now()-authorized.verifiedAt>10000)throw Error('Queue approval requires fresh verified inputs');
      if(JSON.stringify(getManager().getSessionPaths())!==session)throw Error('Wallet changed before queue signing');
@@ -258,7 +265,7 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
     const signingId=String(result.id);
     const recordFailure=(error:unknown)=>queueCall({operation:'signingFailed',id:signingId,rejected:error instanceof ExplicitWalletRefusal,
      ...(attempt?{attempt}:{}),...(error instanceof ProtectedInputRefusal?{protectedInput:true}:{})});
-    let signed;signatureRequested=true;try{signed=await measure('wallet-signing',()=>signWithRefusalEvidence(getManager(),{transaction:wizardWireTransaction(review.request),inputPaths:authorized.plan.inputPaths},{signal:signing.signal},async raw=>{
+    let signed;signatureRequested=true;try{signed=await measure('wallet-signing',()=>signWithRefusalEvidence(getManager(),{transaction:wizardWireTransaction(walletRequest),inputPaths:authorized.plan.inputPaths},{signal:signing.signal},async raw=>{
      try{await queueCall({operation:'retain',id:signingId,raw});progress('Late signed response saved. Inspect transaction recovery before continuing.');}
      catch(error){progress('A signed wallet response arrived, but recovery storage failed. Keep this page open and inspect transaction recovery.');throw error;}
     },async refusal=>{
@@ -272,10 +279,10 @@ export function browserWalletClient(manager:DappConnectionManager|null,check:()=
      throw error;
     }
     if(!signed.signedTransaction)throw Error('Signing status unknown; check transaction recovery');
-    window.dispatchEvent(new CustomEvent('arena-wallet-progress',{detail:'Verifying signed transaction…'}));
+    progress(vaultStep?vaultStep.label+' · Verifying signed transaction…':'Verifying signed transaction…');
     await measure('signed-transaction-verification',()=>queueCall({operation:'retain',id:result.id,raw:signed.signedTransaction}));guard();
     if(JSON.stringify(getManager().getSessionPaths())!==session)throw Error('Wallet changed during queue approval; signed bytes retained');
-    window.dispatchEvent(new CustomEvent('arena-wallet-progress',{detail:'Broadcasting the signed transaction…'}));
+    progress(vaultStep?vaultStep.label+' · Broadcasting…':'Broadcasting the signed transaction…');
     result=await measure('transaction-broadcast',()=>queueCall({operation:'submit',id:result.id}));guard();
     if(result.step!=='wallet-preparation')return result;
     }

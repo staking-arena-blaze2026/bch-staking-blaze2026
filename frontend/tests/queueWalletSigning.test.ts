@@ -28,10 +28,23 @@ it('rejects unavailable atomic creation before requesting any signature',async()
 for(const selected of ['mainnet','chipnet'])for(const count of [2,3]){
  it(selected+': '+count+' approvals progress automatically after explicit confirmation',async()=>{
   const {wallet,manager}=setup(selected);let step=0;const base={owner:{publicKey:binToHex(manager.getPubkey(0,0n))},verifiedAt:Date.now(),plan:{label:'self-send',request:{broadcast:false,transaction:{version:2,inputs:[],outputs:[],locktime:0},sourceOutputs:[]},inputPaths:[]}};
-  const op=()=>({...base,id:'step'+step,stage:'review',step:step<count-1?'wallet-preparation':'action',approved:step>0,quote:{transactions:count-step,approvals:count-step,preparationFees:Array(count-step-1).fill('219'),creationFee:'400',totalFee:String(400+219*(count-step-1)),walletDebit:'50000',reserve:'40000',rewardCategory:'0'.repeat(64)}});
+  const op=()=>({...base,intent:{kind:'create',parameters:{stakingCategory:'0'.repeat(64),rewardCategory:'0'.repeat(64),cap:20000n,releases:2}},completed:step,
+   plan:{...base.plan,fee:step<count-1?'219':'400'},id:'step'+step,stage:'review',step:step<count-1?'wallet-preparation':'action',approved:step>0,quote:{transactions:count-step,approvals:count-step,preparationFees:Array(count-step-1).fill('219'),creationFee:'400',totalFee:String(400+219*(count-step-1)),walletDebit:'50000',reserve:'40000',rewardCategory:'0'.repeat(64)}});
   vi.mocked(queueCall).mockImplementation(async i=>{if(i.operation==='prepare'||i.operation==='authorize'||i.operation==='confirm')return op();if(i.operation==='submit')return {...op(),stage:'pending',raw:'signed'};if(i.operation==='advance'){step++;return op();}return {};});
   const decide=(e:Event)=>{expect(manager.signTransaction).not.toHaveBeenCalled();expect((e as CustomEvent).detail.quote.approvals).toBe(count);(e as CustomEvent).detail.respond(true);};window.addEventListener('arena-preparation-confirm',decide);
-  try{await wallet.queue!({operation:'prepare',intent:{kind:'create'}});expect(manager.signTransaction).toHaveBeenCalledTimes(count);}finally{window.removeEventListener('arena-preparation-confirm',decide);wallet.close?.();}
+  try{
+   await wallet.queue!({operation:'prepare',intent:{kind:'create'}});
+   expect(manager.signTransaction).toHaveBeenCalledTimes(count);
+   for(let i=1;i<count;i++){
+    const name=count===2?'self-send':i===1?'first self-send':'second self-send';
+    expect(manager.signTransaction).toHaveBeenNthCalledWith(i,expect.objectContaining({transaction:expect.objectContaining({
+     userPrompt:`Transaction ${i} of ${count} · Prepare vault funds (${name}) · miner fee 219 sats`,broadcast:false
+    })}),expect.anything());
+   }
+   expect(manager.signTransaction).toHaveBeenNthCalledWith(count,expect.objectContaining({transaction:expect.objectContaining({
+    userPrompt:expect.stringContaining(`Transaction ${count} of ${count} · Create vault and fund rewards · miner fee 400 sats · Reward per release 0.00020000 BCH · Total reward reserve 0.00040000 BCH`)
+   })}),expect.anything());
+  }finally{window.removeEventListener('arena-preparation-confirm',decide);wallet.close?.();}
  });
  it(selected+': cancellation before '+count+' approvals never signs or broadcasts',async()=>{
   const {wallet,manager,events}=setup(selected),original=vi.mocked(queueCall).getMockImplementation()!;
@@ -60,6 +73,9 @@ it('resuming the first preparation reuses both completed steps and describes app
  try{
   await wallet.queue!({operation:'resume',id:'part0',retry:true,recoverSubmission:true});
   expect(manager.signTransaction).toHaveBeenCalledOnce();
+  expect(manager.signTransaction).toHaveBeenCalledWith(expect.objectContaining({transaction:expect.objectContaining({
+   userPrompt:expect.stringContaining('Transaction 3 of 3 · Create vault and fund rewards')
+  })}),expect.anything());
   expect(progress.find(s=>s.includes('approval 3 of 3'))).toContain('The final transaction creates the vault and funds its reward reserve.');
   expect(queueCall).toHaveBeenCalledWith({operation:'advance',id:'part1',retry:true},expect.any(Array));
  }finally{window.removeEventListener('arena-wallet-progress',observe);wallet.close?.();}

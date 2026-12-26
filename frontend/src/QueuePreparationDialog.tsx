@@ -1,3 +1,4 @@
+import {vaultTransactionLabel} from './vaultTransactionLabel';
 import type {WalletRequestCheck} from './walletRequest';
 import {assetAmount as formatAmount,categoryAsset} from './assetAmounts';
 import {useAssetAmounts} from './useAssetAmounts';
@@ -42,7 +43,11 @@ export function QueuePreparationDialog({request}:{request:PreparationConfirmatio
   <h2 id="preparation-heading">{n?'Additional wallet '+(n===1?'approval':'approvals')+' needed':'Review vault creation costs'}</h2>
   <p>These costs are estimates. Continuing checks the selected funds before wallet approval.</p>
   {completed>0&&<p>{completed} wallet approvals have already completed. The estimates below include {paid.toString()} satoshis in fees already paid.</p>}
-  {n>0&&<><p>Staking Arena will prepare funding for the vault with {n===1?'a self-send':'two self-sends'} to your own wallet.</p><ul><li>Vault creation requires <strong>{completed?`${q.approvals} remaining wallet approvals (${completed+q.approvals} in total)`:`${q.approvals} wallet approvals instead of 1`}</strong>.</li><li>{n===1?'One approval prepares your wallet.':`${n} approvals prepare your wallet.`} The final approval creates your vault.</li><li>The extra {n===1?'transaction incurs':'transactions incur'} additional network fees.</li><li>The BCH sent back to your wallet remains yours. The self-send amount is not a fee.</li></ul></>}
+  {n>0&&<p>Vault creation requires <strong>{completed?`${q.approvals} remaining wallet approvals (${completed+q.approvals} in total)`:`${q.approvals} wallet approvals instead of 1`}</strong>. Each self-send prepares BCH in your own wallet. Only the network fee leaves your wallet. The self-send amount is not a fee.</p>}
+  <ul aria-label="Vault transactions">
+   {[...q.preparationFees,q.creationFee].map((fee,index)=>
+    <li key={index}><strong>{vaultTransactionLabel(index<n?'wallet-preparation':'action',completed+index,completed+q.transactions).label}</strong> · Estimated fee {fee} sats</li>)}
+  </ul>
   <dl><dt>Expected blockchain transactions</dt><dd>{q.transactions+completed}</dd><dt>Expected wallet approvals</dt><dd>{q.approvals+completed}</dd><dt>Estimated additional fees</dt><dd>{extra.toString()} satoshis</dd><dt>Estimated atomic creation fee</dt><dd>{q.creationFee} satoshis</dd><dt>Estimated total network fees</dt><dd>{(BigInt(q.totalFee)+paid).toString()} satoshis</dd><dt>Reward reserve commitment</dt><dd>{request.tokenMetadata?formatAmount(categoryAsset(q.rewardCategory),BigInt(q.reserve),request.tokenMetadata(q.rewardCategory)):assetAmount(categoryAsset(q.rewardCategory),BigInt(q.reserve))}</dd><dt>Expected total wallet BCH debit, including fees and covenant funding</dt><dd>{(BigInt(q.walletDebit)+paid).toString()} satoshis</dd></dl>
   <div className="wallet-dialog-actions"><button onClick={()=>request.respond(true)}>Continue with {q.approvals} {completed?'remaining ':''}{q.approvals===1?'approval':'approvals'}</button><button onClick={()=>request.respond(false)}>Cancel</button></div>
  </dialog>;
