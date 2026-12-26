@@ -103,31 +103,31 @@
       "network": "chipnet",
       "vaultId": "086cbdbacc29f78f412b7e49e02fee17de266407a632c891bacca4a4b935f15a",
       "waiting": 1,
-      "updatedAt": "2026-12-26T04:52:19.217Z"
+      "updatedAt": "2026-12-26T10:36:08.238Z"
     },
     "f0f9234570a3ad826dd6823569213730fbe62fc6464e5fa2c68a0a0649c19137": {
       "network": "chipnet",
       "vaultId": "f0f9234570a3ad826dd6823569213730fbe62fc6464e5fa2c68a0a0649c19137",
       "waiting": 0,
-      "updatedAt": "2026-12-26T04:52:19.226Z"
+      "updatedAt": "2026-12-26T10:36:08.243Z"
     },
     "afe8bce97cc489e573deac76173198de3c162b05ea5aa72b49334d7da5776c28": {
       "network": "chipnet",
       "vaultId": "afe8bce97cc489e573deac76173198de3c162b05ea5aa72b49334d7da5776c28",
       "waiting": 0,
-      "updatedAt": "2026-12-26T04:52:19.222Z"
+      "updatedAt": "2026-12-26T10:36:08.231Z"
     },
     "fcec17cf5c73ab46d3afae9a236460fcc4e5b3a3c6f64175a1ccac56f650a50f": {
       "network": "chipnet",
       "vaultId": "fcec17cf5c73ab46d3afae9a236460fcc4e5b3a3c6f64175a1ccac56f650a50f",
       "waiting": 0,
-      "updatedAt": "2026-12-26T04:52:19.366Z"
+      "updatedAt": "2026-12-26T10:36:08.297Z"
     },
     "a48003a02430e5045fbaebdd061b9ffa641f42854bf43b56d0f2b02c52374e5a": {
       "network": "chipnet",
       "vaultId": "a48003a02430e5045fbaebdd061b9ffa641f42854bf43b56d0f2b02c52374e5a",
       "waiting": 0,
-      "updatedAt": "2026-12-26T04:52:19.211Z"
+      "updatedAt": "2026-12-26T10:36:08.225Z"
     }
   },
   "rewards": {
@@ -135,7 +135,7 @@
       "network": "chipnet",
       "vaultId": "086cbdbacc29f78f412b7e49e02fee17de266407a632c891bacca4a4b935f15a",
       "remaining": "12000",
-      "updatedAt": "2026-12-26T04:52:19.054Z",
+      "updatedAt": "2026-12-26T10:36:08.155Z",
       "schedule": {
         "available": "12000",
         "nextRelease": null
@@ -145,7 +145,7 @@
       "network": "chipnet",
       "vaultId": "f0f9234570a3ad826dd6823569213730fbe62fc6464e5fa2c68a0a0649c19137",
       "remaining": "120",
-      "updatedAt": "2026-12-26T04:52:19.058Z",
+      "updatedAt": "2026-12-26T10:36:08.144Z",
       "schedule": {
         "available": "120",
         "nextRelease": null
@@ -155,7 +155,7 @@
       "network": "chipnet",
       "vaultId": "afe8bce97cc489e573deac76173198de3c162b05ea5aa72b49334d7da5776c28",
       "remaining": "1000",
-      "updatedAt": "2026-12-26T04:52:19.049Z",
+      "updatedAt": "2026-12-26T10:36:08.148Z",
       "schedule": {
         "available": "1000",
         "nextRelease": null
@@ -165,7 +165,7 @@
       "network": "chipnet",
       "vaultId": "fcec17cf5c73ab46d3afae9a236460fcc4e5b3a3c6f64175a1ccac56f650a50f",
       "remaining": "101",
-      "updatedAt": "2026-12-26T04:52:19.133Z",
+      "updatedAt": "2026-12-26T10:36:08.188Z",
       "schedule": {
         "available": "101",
         "nextRelease": null
@@ -175,10 +175,10 @@
       "network": "chipnet",
       "vaultId": "a48003a02430e5045fbaebdd061b9ffa641f42854bf43b56d0f2b02c52374e5a",
       "remaining": "1700",
-      "updatedAt": "2026-12-26T04:52:19.045Z",
+      "updatedAt": "2026-12-26T10:36:08.138Z",
       "schedule": {
-        "available": "100",
-        "nextRelease": 1798277343
+        "available": "200",
+        "nextRelease": 1798295343
       }
     }
   }
