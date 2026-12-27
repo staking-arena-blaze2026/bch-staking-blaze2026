@@ -92,6 +92,21 @@ function savedReceipts():Receipt[]{
  }catch{return [];}
 }
 
+function WalletWaitDialog({cancel}:{cancel:()=>void}){
+ const ref=useRef<HTMLDialogElement>(null);
+ useLayoutEffect(()=>{
+  const dialog=ref.current!;
+  dialog.showModal();
+  return()=>dialog.close();
+ },[]);
+ return <dialog ref={ref} className="wallet-dialog" aria-labelledby="wallet-wait-title" aria-describedby="wallet-wait-details"
+  onCancel={event=>{event.preventDefault();cancel();}}>
+  <h2 id="wallet-wait-title">Open Cashonize</h2>
+  <p id="wallet-wait-details">Open and unlock the wallet you paired with Stake Arena. Keep it open. We’ll continue automatically when it reconnects.</p>
+  <div className="wallet-dialog-actions"><button type="button" onClick={cancel}>Cancel</button></div>
+ </dialog>;
+}
+
 function SubmissionDialog({receipt,dismiss}:{receipt:Receipt;dismiss:()=>void}){
  const ref=useRef<HTMLDialogElement>(null);
  useLayoutEffect(()=>{
@@ -146,6 +161,7 @@ export default function QueueArena(){
  const [actionError,setActionError]=useState(''),[actionTechnical,setActionTechnical]=useState(''),[actionDetails,setActionDetails]=useState<FundingDetails>();
  const [interrupted,setInterrupted]=useState<InterruptedSubmission>();
  const recoveryDetails=useRef<HTMLDetailsElement>(null),errorDetails=useRef<HTMLDetailsElement>(null);
+ const [walletWait,setWalletWait]=useState<AbortController>();
  const [confirmation,setConfirmation]=useState<PreparationConfirmation>(),confirmationRef=useRef<PreparationConfirmation|undefined>(undefined);
  useEffect(()=>{const open=(e:Event)=>{confirmationRef.current=(e as CustomEvent<PreparationConfirmation>).detail;setConfirmation(confirmationRef.current);},close=()=>{confirmationRef.current=undefined;setConfirmation(undefined);};window.addEventListener('arena-preparation-confirm',open);window.addEventListener('arena-preparation-close',close);return()=>{window.removeEventListener('arena-preparation-confirm',open);window.removeEventListener('arena-preparation-close',close);confirmationRef.current?.respond(false);};},[]);
  const wallet=useWalletTransactions(),walletRef=useRef(wallet);walletRef.current=wallet;
@@ -721,30 +737,43 @@ export default function QueueArena(){
     else if(needsInspection(checked)||checked.submissionRecovery==='waiting-verification'||checked.step==='action'&&checked.raw&&!checked.error)result=checked;
    }
   }
-  let draft:Operation|undefined;
-  if(request.operation==='prepare'&&intent?.kind==='create'){
-   const check=pairingRequestCheck(readWallet,unchanged,signal);
-   const wallet=readWallet();
-   const paths=wallet?.publicPaths?.();
-   if(wallet?.publicPaths&&!paths?.length&&!wallet.pairing?.().live){
-    wallet.restore?.();
-    throw Error('This pairing has no usable saved wallet addresses for this network. Open Cashonize, then click Create Vault again once connected.');
-   }
-   if(paths?.length){
-    setMessage('Estimating vault costs from reported wallet funds…');
-    draft=await prepareQueueCreate(intent,paths,check);
-    check();
-    if(!draft.quote)throw Error('Vault creation costs are unavailable. Try again.');
-    setReview(draft);
-    setMessage('Review vault creation costs');
-    const proceed=await confirmPreparation(draft.quote,signal,0,'0',tokenMetadata);
-    check();
-    if(!proceed){setReview(undefined);setMessage('Vault creation cancelled.');return;}
-   }
-  }
   if(!result){
-   const restored=await restoreWalletRequest(readWallet,unchanged,signal,()=>setMessage(steps?'Open the original Cashonize wallet to continue the saved request…':draft?'Open Cashonize to sign…':intent?.kind==='create'?'Open Cashonize to load wallet addresses…':'Restoring wallet…'));
+   // A saved pairing can identify the owner but cannot establish wallet availability.
+   const waitForWallet=async()=>{
+    const cancel=new AbortController();
+    try{
+     return await restoreWalletRequest(readWallet,unchanged,AbortSignal.any([signal,cancel.signal]),()=>{
+      setMessage('');
+      setWalletWait(cancel);
+     });
+    }catch(error){
+     if(!cancel.signal.aborted)throw error;
+     return undefined;
+    }finally{setWalletWait(undefined);}
+   };
+   let restored=await waitForWallet();
+   if(!restored)return;
    restored.check();
+   let draft:Operation|undefined;
+   if(request.operation==='prepare'&&intent?.kind==='create'){
+    const paths=restored.wallet.publicPaths?.();
+    if(paths?.length){
+     const samePairing=pairingRequestCheck(readWallet,unchanged,signal);
+     setMessage('Estimating vault costs from reported wallet funds…');
+     draft=await prepareQueueCreate(intent,paths,restored.check);
+     restored.check();
+     if(!draft.quote)throw Error('Vault creation costs are unavailable. Try again.');
+     setReview(draft);
+     setMessage('Review vault creation costs');
+     const proceed=await confirmPreparation(draft.quote,signal,0,'0',tokenMetadata);
+     samePairing();
+     if(!proceed){setReview(undefined);setMessage('Vault creation cancelled.');return;}
+     // The wallet may have gone offline or its client changed during review.
+     restored=await waitForWallet();
+     if(!restored){setReview(undefined);return;}
+     restored.check();
+    }
+   }
    if(!restored.wallet.queue)throw Error('A compatible queue wallet is required');
    setMessage('Checking request and wallet inputs…');
    result=await restored.wallet.queue(draft?{operation:'continueCreate',draft}:request,Object.assign(restored.check,{tokenMetadata}));
@@ -963,6 +992,7 @@ export default function QueueArena(){
   </article>;
  };
  return <div className="v3-arena">
+ {walletWait&&<WalletWaitDialog cancel={()=>walletWait.abort()}/>}
  {readyReceipt&&<SubmissionDialog key={readyReceipt.txid??receiptRow(readyReceipt)} receipt={readyReceipt} dismiss={()=>reveal(readyReceipt)}/>}
  {confirmation&&<QueuePreparationDialog request={confirmation}/>}<nav className="v3-tabs" aria-label="Vault actions"><a className="create-vault-tab" aria-current={creating?'page':undefined} href="#/v3">Create Vault</a><a aria-current={!creating&&!myOffers?'page':undefined} href="#/v3/offers">Browse All Vaults</a></nav>
  {!creating&&<>{(selectedId||myOffers)&&message&&messageRoute.current===route&&<p role="status">{message}</p>}{recoveryPanel}{!selectedConfig&&actionFeedback}</>}

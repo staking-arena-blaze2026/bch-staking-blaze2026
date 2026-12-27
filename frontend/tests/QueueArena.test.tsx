@@ -239,34 +239,67 @@ function renderPairedCreation(connected=false) {
  render(<WalletTransactionsContext.Provider value={paired}><QueueArena/></WalletTransactionsContext.Provider>);
 }
 
-it('asks for a live connection when the pairing has no saved public paths',async()=>{
+it('prompts before preparing an offer and continues once when Cashonize responds',async()=>{
+ live=false;
+ await open();
+ fireEvent.click(screen.getByRole('button',{name:'Make an Offer'}));
+ const prompt=screen.getByRole('dialog',{name:'Open Cashonize'});
+ expect(prompt).toBeVisible();
+ expect(wallet.restore).toHaveBeenCalledOnce();
+ expect(wallet.queue).not.toHaveBeenCalled();
+ live=true;
+ await waitFor(()=>expect(wallet.queue).toHaveBeenCalledOnce());
+ expect(prompt).not.toBeInTheDocument();
+});
+
+it('can cancel waiting without a transaction error or a late submission',async()=>{
+ renderPairedCreation();
+ const create=await screen.findByRole('button',{name:'Create Vault'});
+ fireEvent.click(create);
+ const prompt=screen.getByRole('dialog',{name:'Open Cashonize'});
+ fireEvent.click(within(prompt).getByRole('button',{name:'Cancel'}));
+ live=true;
+ await waitFor(()=>expect(create).toBeEnabled());
+ expect(prompt).not.toBeInTheDocument();
+ expect(screen.queryByRole('alert')).toBeNull();
+ expect(vi.mocked(queueCall).mock.calls.map(([r])=>r.operation)).not.toContain('previewCreate');
+ expect(wallet.queue).not.toHaveBeenCalled();
+});
+
+it('waits for Cashonize without saved public paths and resumes the original request',async()=>{
  live=false;
  window.location.hash='#/create';
  render(<WalletTransactionsContext.Provider value={{...wallet,publicPaths:()=>undefined}}><QueueArena/></WalletTransactionsContext.Provider>);
  fireEvent.click(await screen.findByRole('button',{name:'Create Vault'}));
- expect(await screen.findByRole('alert')).toHaveTextContent('no usable saved wallet addresses');
+ expect(screen.getByRole('dialog',{name:'Open Cashonize'})).toBeVisible();
  expect(wallet.restore).toHaveBeenCalledOnce();
  expect(wallet.queue).not.toHaveBeenCalled();
- expect(screen.getByRole('button',{name:'Create Vault'})).toBeEnabled();
+ live=true;
+ await waitFor(()=>expect(wallet.queue).toHaveBeenCalledWith(
+  {operation:'prepare',intent:expect.objectContaining({kind:'create'})},expect.any(Function)));
 });
 
-it('reports funding errors from saved public paths while Cashonize is offline',async()=>{
+it('waits for Cashonize before checking funds even with saved public paths',async()=>{
  vi.mocked(queueCall).mockImplementation(async request=>{
   if(request.operation==='previewCreate')throw Error('Chipnet funding service unavailable');
   return [];
  });
  renderPairedCreation();
  fireEvent.click(await screen.findByRole('button',{name:'Create Vault'}));
+ expect(screen.getByRole('dialog',{name:'Open Cashonize'})).toBeVisible();
+ expect(vi.mocked(queueCall).mock.calls.map(([r])=>r.operation)).not.toContain('previewCreate');
+ expect(wallet.restore).toHaveBeenCalledOnce();
+ live=true;
  expect(await screen.findByRole('alert')).toHaveTextContent('Chipnet funding service unavailable');
  expect(queueCall).toHaveBeenCalledWith(expect.objectContaining({operation:'previewCreate'}),expect.arrayContaining([
   expect.objectContaining({path:'receive',index:0,publicKey:expect.stringMatching(/^(02|03)[a-f0-9]{64}$/)}),
  ]));
  expect(wallet.queue).not.toHaveBeenCalled();
- expect(wallet.restore).not.toHaveBeenCalled();
+ expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it.each([
- {connected:false,decision:'continue'},{connected:false,decision:'cancel'},{connected:true,decision:'continue'},
+ {connected:false,decision:'continue'},{connected:false,decision:'cancel'},{connected:true,decision:'continue'},{connected:true,decision:'reconnect'},
 ])('reviews estimated costs before signing (connected=$connected, $decision)',async ({connected,decision})=>{
  const quote={transactions:1,approvals:1,preparationFees:[],creationFee:'400',totalFee:'400',walletDebit:'24000',reserve:'20000',rewardCategory:zero};
  vi.mocked(queueCall).mockImplementation(async (request,keys)=>{
@@ -276,15 +309,24 @@ it.each([
  });
  renderPairedCreation(connected);
  fireEvent.click(await screen.findByRole('button',{name:'Create Vault'}));
- const review=await screen.findByRole('dialog',{}, {timeout:5000});
+ if(!connected){
+  expect(screen.getByRole('dialog',{name:'Open Cashonize'})).toBeVisible();
+  expect(wallet.queue).not.toHaveBeenCalled();
+  live=true;
+ }
+ const review=await screen.findByRole('dialog',{name:'Review vault creation costs'}, {timeout:5000});
  expect(review).toHaveTextContent('Expected wallet approvals');
  expect(screen.getByText('Estimated network fee: 400 sats')).toBeVisible();
- // Wallet availability while reading the quote cannot itself trigger approval.
- live=true;
- expect(wallet.restore).not.toHaveBeenCalled();
+ expect(wallet.restore).toHaveBeenCalledTimes(connected?0:1);
+ if(decision==='reconnect')live=false;
  expect(wallet.queue).not.toHaveBeenCalled();
- fireEvent.click(within(review).getByRole('button',{name:decision==='continue'?/Continue with 1 approval/:'Cancel'}));
- if(decision==='continue'){
+ fireEvent.click(within(review).getByRole('button',{name:decision==='cancel'?'Cancel':/Continue with 1 approval/}));
+ if(decision==='reconnect'){
+  expect(await screen.findByRole('dialog',{name:'Open Cashonize'})).toBeVisible();
+  expect(wallet.queue).not.toHaveBeenCalled();
+  live=true;
+ }
+ if(decision!=='cancel'){
   await waitFor(()=>expect(wallet.queue).toHaveBeenCalledWith({
    operation:'continueCreate',draft:expect.objectContaining({id:'offline-review',quote}),
   },expect.any(Function)));
