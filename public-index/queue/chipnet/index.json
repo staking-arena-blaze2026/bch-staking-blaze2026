@@ -1,7 +1,7 @@
 {
   "network": "chipnet",
   "financialAuthority": false,
-  "updatedAt": "2026-12-28T08:49:44.658Z",
+  "updatedAt": "2026-12-28T19:29:16.155Z",
   "total": 7,
   "vaults": [
     {
@@ -24,16 +24,16 @@
         "network": "chipnet",
         "vaultId": "04530fe6f0968f8521be828d6ffa10fe5586588de439c04df324a687e6eb757d",
         "waiting": 0,
-        "updatedAt": "2026-12-28T08:49:44.449Z"
+        "updatedAt": "2026-12-28T19:29:15.908Z"
       },
       "rewardSnapshot": {
         "network": "chipnet",
         "vaultId": "04530fe6f0968f8521be828d6ffa10fe5586588de439c04df324a687e6eb757d",
         "remaining": "1344",
-        "updatedAt": "2026-12-28T08:49:44.282Z",
+        "updatedAt": "2026-12-28T19:29:15.713Z",
         "schedule": {
-          "available": "36",
-          "nextRelease": 1798453751
+          "available": "60",
+          "nextRelease": 1798489751
         }
       }
     },
@@ -58,13 +58,13 @@
         "network": "chipnet",
         "vaultId": "086cbdbacc29f78f412b7e49e02fee17de266407a632c891bacca4a4b935f15a",
         "waiting": 1,
-        "updatedAt": "2026-12-28T08:49:44.587Z"
+        "updatedAt": "2026-12-28T19:29:16.071Z"
       },
       "rewardSnapshot": {
         "network": "chipnet",
         "vaultId": "086cbdbacc29f78f412b7e49e02fee17de266407a632c891bacca4a4b935f15a",
         "remaining": "12000",
-        "updatedAt": "2026-12-28T08:49:44.352Z",
+        "updatedAt": "2026-12-28T19:29:15.797Z",
         "schedule": {
           "available": "12000",
           "nextRelease": null
@@ -91,16 +91,16 @@
         "network": "chipnet",
         "vaultId": "4b486ee27361753066736e9e01753f7f615e3c31b4879d900c5027cadfcfc54c",
         "waiting": 0,
-        "updatedAt": "2026-12-28T08:49:44.444Z"
+        "updatedAt": "2026-12-28T19:29:15.896Z"
       },
       "rewardSnapshot": {
         "network": "chipnet",
         "vaultId": "4b486ee27361753066736e9e01753f7f615e3c31b4879d900c5027cadfcfc54c",
         "remaining": "1560",
-        "updatedAt": "2026-12-28T08:49:44.271Z",
+        "updatedAt": "2026-12-28T19:29:15.709Z",
         "schedule": {
-          "available": "0",
-          "nextRelease": 1798477803
+          "available": "15",
+          "nextRelease": 1798561083
         }
       }
     },
@@ -124,16 +124,16 @@
         "network": "chipnet",
         "vaultId": "a48003a02430e5045fbaebdd061b9ffa641f42854bf43b56d0f2b02c52374e5a",
         "waiting": 0,
-        "updatedAt": "2026-12-28T08:49:44.453Z"
+        "updatedAt": "2026-12-28T19:29:15.905Z"
       },
       "rewardSnapshot": {
         "network": "chipnet",
         "vaultId": "a48003a02430e5045fbaebdd061b9ffa641f42854bf43b56d0f2b02c52374e5a",
         "remaining": "1700",
-        "updatedAt": "2026-12-28T08:49:44.277Z",
+        "updatedAt": "2026-12-28T19:29:15.701Z",
         "schedule": {
-          "available": "1100",
-          "nextRelease": 1798457343
+          "available": "1300",
+          "nextRelease": 1798493343
         }
       }
     },
@@ -158,13 +158,13 @@
         "network": "chipnet",
         "vaultId": "afe8bce97cc489e573deac76173198de3c162b05ea5aa72b49334d7da5776c28",
         "waiting": 0,
-        "updatedAt": "2026-12-28T08:49:44.439Z"
+        "updatedAt": "2026-12-28T19:29:15.901Z"
       },
       "rewardSnapshot": {
         "network": "chipnet",
         "vaultId": "afe8bce97cc489e573deac76173198de3c162b05ea5aa72b49334d7da5776c28",
         "remaining": "1000",
-        "updatedAt": "2026-12-28T08:49:44.267Z",
+        "updatedAt": "2026-12-28T19:29:15.706Z",
         "schedule": {
           "available": "1000",
           "nextRelease": null
@@ -192,13 +192,13 @@
         "network": "chipnet",
         "vaultId": "f0f9234570a3ad826dd6823569213730fbe62fc6464e5fa2c68a0a0649c19137",
         "waiting": 0,
-        "updatedAt": "2026-12-28T08:49:44.598Z"
+        "updatedAt": "2026-12-28T19:29:16.075Z"
       },
       "rewardSnapshot": {
         "network": "chipnet",
         "vaultId": "f0f9234570a3ad826dd6823569213730fbe62fc6464e5fa2c68a0a0649c19137",
         "remaining": "120",
-        "updatedAt": "2026-12-28T08:49:44.366Z",
+        "updatedAt": "2026-12-28T19:29:15.809Z",
         "schedule": {
           "available": "120",
           "nextRelease": null
@@ -225,13 +225,13 @@
         "network": "chipnet",
         "vaultId": "fcec17cf5c73ab46d3afae9a236460fcc4e5b3a3c6f64175a1ccac56f650a50f",
         "waiting": 0,
-        "updatedAt": "2026-12-28T08:49:44.592Z"
+        "updatedAt": "2026-12-28T19:29:16.079Z"
       },
       "rewardSnapshot": {
         "network": "chipnet",
         "vaultId": "fcec17cf5c73ab46d3afae9a236460fcc4e5b3a3c6f64175a1ccac56f650a50f",
         "remaining": "101",
-        "updatedAt": "2026-12-28T08:49:44.361Z",
+        "updatedAt": "2026-12-28T19:29:15.805Z",
         "schedule": {
           "available": "101",
           "nextRelease": null
